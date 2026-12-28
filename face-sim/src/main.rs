@@ -6,7 +6,7 @@
 //! average render time per frame, which is a rough guide to the device budget.
 
 use face_core::audio::VoiceLevel;
-use face_core::{DeviceStatus, Expr, Face, FaceConfig, Frame, Imu, Overlay};
+use face_core::{AlertIcon, DeviceStatus, Expr, Face, FaceConfig, Frame, Imu, Overlay};
 use std::{env, fs, path::Path, time::Instant};
 
 const SIZE: usize = 466;
@@ -76,6 +76,9 @@ fn main() {
     f.alert("Battery low", "12% left, plug me in");
     run(&mut f, 1.5, level);
     shot(&mut f, "21_alert", &mut frame);
+    f.alert_with(AlertIcon::Wifi, "Set me up", "Join Wi-Fi LensedFace-A1B2");
+    run(&mut f, 1.5, level);
+    shot(&mut f, "22_alert_wifi", &mut frame);
 
     let mut f = Face::new(cfg_noblink.clone());
     f.speak("Hello there");

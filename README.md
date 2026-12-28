@@ -13,7 +13,7 @@ AMOLED over QSPI, BMI270 IMU), with a phone-friendly setup page served by the de
 |---|---|
 | `face-core/` | `no_std` + `alloc` renderer and animation: lens mapping, anti-aliased polygon rasteriser, eyes/iris/cut-outs, lids, dog-style expressions, viseme mouth, listening waveforms + glow, iOS-style loading/alert overlays. Config JSON is identical to the web page's. |
 | `face-sim/` | Desktop simulator: renders scenes to PNG and prints the per-frame cost. |
-| `firmware/` | ESP-IDF (std) firmware: board power-up, CO5300 driver, BMI270, Wi-Fi hotspot + captive portal, HTTP API, NVS storage, OpenRouter. |
+| `firmware/` | ESP-IDF (std) firmware: board power-up, CO5300 driver, BMI270, Wi-Fi hotspot + captive portal, HTTP API, NVS storage, OpenRouter, updates from GitHub releases. |
 | `firmware/web/index.html` | The setup page (embedded in the firmware). Live preview + every face setting, Wi-Fi, OpenRouter key and model pickers. |
 
 ## Build and flash
@@ -29,6 +29,25 @@ cargo run --release      # builds, flashes over USB-C and opens the serial monit
 
 The first build downloads and builds ESP-IDF v5.5, which takes a while. Use release builds, because
 the renderer is too slow without optimisation.
+
+A face flashed before version 0.2.0 has to be flashed over USB once more: updates over Wi-Fi need two
+app partitions, and a partition table can only be changed over USB. Its settings are kept.
+
+## Updates
+
+On Wi-Fi the face looks at this repository's [releases](https://github.com/syousif94/lensed-face/releases)
+shortly after it connects and then twice a day. When the newest release has a higher version than the
+running firmware, it downloads that release's `lensed-face-fw.bin` into the spare app partition, checks
+it and restarts into it; settings are kept. It waits for a chat or a ringing timer to end first. If the
+new firmware fails to start, the bootloader goes back to the previous one, provided the bootloader on the
+device was built with rollback support.
+
+The setup page shows the firmware version and has *Check for updates*. With *Install updates
+automatically* off, the face only reports a new release there, and the button installs it.
+
+To publish a release, raise `version` in `firmware/Cargo.toml`, commit, and run `scripts/release.sh`
+(needs the `gh` CLI). It builds the firmware, saves the app image and creates the release `v<version>`.
+The repository in `firmware/src/ota.rs` (`REPO`) is where faces look, so change it in a fork.
 
 ## First boot
 
@@ -100,7 +119,7 @@ Audio is not stored on the device.
 
 | Method | Path | Body / query |
 |---|---|---|
-| GET | `/api/state` | → `{config, device:{net, has_key, key_hint, models, version, free_heap}}` |
+| GET | `/api/state` | → `{config, device:{net, has_key, key_hint, models, version, update:{phase, latest, percent, error}, free_heap}}` |
 | POST | `/api/config` | face config object, merged into the saved one |
 | POST | `/api/action` | any of `{"expr":"happy"}`, `{"overlay":"loading"}`, `{"listen":true}`, `{"speak":"hi"}`, `{"stop":true}`, `{"loading":"text"}`, `{"alert":{"title","body","secs"}}` |
 | GET | `/api/scan` | → `[{ssid, rssi, secure}]` |
@@ -108,6 +127,7 @@ Audio is not stored on the device.
 | POST | `/api/openrouter/key` | `{key}` (empty removes it) |
 | GET / POST | `/api/openrouter/models` | `?kind=chat\|stt\|tts` / `{chat, stt, tts, voice}` |
 | GET | `/api/openrouter/voices` | `?model=` → `{voices}` |
+| POST | `/api/update` | look for a newer release and install it |
 | POST | `/api/reboot` | |
 
 ## How it renders

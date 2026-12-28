@@ -13,6 +13,7 @@
 //! | GET    | `/api/openrouter/models`    | `?kind=chat|stt|tts`                  |
 //! | POST   | `/api/openrouter/models`    | `{chat, stt, tts, voice}`             |
 //! | GET    | `/api/openrouter/voices`    | `?model=` (a text-to-speech model)    |
+//! | POST   | `/api/update`               | look for newer firmware and install it |
 //! | POST   | `/api/reboot`               |                                       |
 
 use crate::net::{self, AP_IP};
@@ -181,6 +182,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
                     "key_hint": key_hint(&key),
                     "models": models,
                     "version": env!("CARGO_PKG_VERSION"),
+                    "update": s.update.lock().unwrap().clone(),
                     "free_heap": free,
                 }
             }),
@@ -224,7 +226,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             s.push(Cmd::Loading(t));
         }
         if let Some(al) = a.alert {
-            s.push(Cmd::Alert(al.title, al.body, al.secs.map(|s| s as f32)));
+            s.push(Cmd::Alert(face_core::AlertIcon::Bang, al.title, al.body, al.secs.map(|s| s as f32)));
         }
         ok(req)
     })?;
@@ -332,6 +334,20 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
         match openrouter::voices(&key, &model) {
             Ok(v) => send_json(req, 200, &json!({"ok": true, "voices": v})),
             Err(e) => fail(req, 502, e),
+        }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/update", Method::Post, move |req| -> Result<()> {
+        if s.net.lock().unwrap().sta_ip.is_none() {
+            return fail(req, 409, "Connect the face to Wi-Fi first, so it can reach GitHub");
+        }
+        if s.busy.load(std::sync::atomic::Ordering::Acquire) {
+            return fail(req, 409, "The face is busy; try again when the chat or timer is over");
+        }
+        match crate::ota::start(&s, true) {
+            Ok(()) => ok(req),
+            Err(e) => fail(req, 409, e),
         }
     })?;
 

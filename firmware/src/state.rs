@@ -2,7 +2,7 @@
 
 use crate::store::{Settings, Store};
 use anyhow::Result;
-use face_core::FaceConfig;
+use face_core::{AlertIcon, FaceConfig};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -21,8 +21,8 @@ pub enum Cmd {
     Caption(String),
     /// Spinner with what the assistant is doing, which may be empty; `None` hides it.
     Working(Option<String>),
-    /// title, body, auto-dismiss seconds (None = stays until replaced)
-    Alert(String, String, Option<f32>),
+    /// badge glyph, title, body, auto-dismiss seconds (None = stays until replaced)
+    Alert(AlertIcon, String, String, Option<f32>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +60,11 @@ pub struct Shared {
     pub scan: Mutex<Option<Vec<(String, i8, bool)>>>,
     /// The network has just set the system time, so the clock chip needs it too.
     pub time_synced: AtomicBool,
+    /// In a chat, or a timer is ringing: not the moment to install an update.
+    pub busy: AtomicBool,
+    /// New firmware is being written, so a chat can't start.
+    pub updating: AtomicBool,
+    pub update: Mutex<crate::ota::Update>,
 }
 
 impl Shared {
@@ -75,6 +80,9 @@ impl Shared {
             net_tx: Mutex::new(None),
             scan: Mutex::new(None),
             time_synced: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            updating: AtomicBool::new(false),
+            update: Mutex::new(Default::default()),
         }
     }
 

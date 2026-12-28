@@ -14,6 +14,7 @@ use esp_idf_svc::wifi::{
     AccessPointConfiguration, AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi, PmfConfiguration,
     ScanMethod, ScanSortMethod, WifiDriver,
 };
+use face_core::AlertIcon;
 use log::{info, warn};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -146,6 +147,7 @@ pub fn spawn(wifi: Arc<Mutex<Wifi>>, shared: Arc<Shared>) -> Result<()> {
                 let up = wifi.lock().unwrap().is_connected().unwrap_or(false);
                 if up {
                     down_since = None;
+                    crate::ota::auto(&shared);
                 } else {
                     shared.net.lock().unwrap().sta_ip = None;
                     let since = *down_since.get_or_insert_with(Instant::now);
@@ -184,7 +186,7 @@ fn bring_up(wifi: &Arc<Mutex<Wifi>>, shared: &Shared, ap: &str, ssid: &str, pass
     }
     if ssid.is_empty() {
         info!("no saved network; setup hotspot {ap} at {AP_IP}");
-        shared.push(Cmd::Alert("Set me up".into(), format!("Join Wi-Fi {ap}"), None));
+        shared.push(Cmd::Alert(AlertIcon::Wifi, "Set me up".into(), format!("Join Wi-Fi {ap}"), None));
         return false;
     }
 
@@ -210,13 +212,13 @@ fn bring_up(wifi: &Arc<Mutex<Wifi>>, shared: &Shared, ap: &str, ssid: &str, pass
             let ip = w.wifi().sta_netif().get_ip_info().map(|i| i.ip.to_string()).unwrap_or_default();
             info!("connected to {ssid}, ip {ip}");
             shared.net.lock().unwrap().sta_ip = Some(ip.clone());
-            shared.push(Cmd::Alert("Wi-Fi connected".into(), format!("http://{ip}"), Some(6.0)));
+            shared.push(Cmd::Alert(AlertIcon::Wifi, "Wi-Fi connected".into(), format!("http://{ip}"), Some(6.0)));
             true
         }
         Err(e) => {
             warn!("connect to {ssid} failed: {e}");
             shared.net.lock().unwrap().error = Some(format!("Couldn't join {ssid}"));
-            shared.push(Cmd::Alert(format!("Can't join {ssid}"), format!("Set up via {ap}"), None));
+            shared.push(Cmd::Alert(AlertIcon::Wifi, format!("Can't join {ssid}"), format!("Set up via {ap}"), None));
             false
         }
     }

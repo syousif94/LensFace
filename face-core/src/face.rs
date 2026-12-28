@@ -9,7 +9,7 @@ use crate::anim::*;
 use crate::audio::VoiceLevel;
 use crate::config::{FaceConfig, Palette, Rgb};
 use crate::raster::{clip_convex, lerp_u8i, union_rows, Frame, Pt, Raster, Rows, COV_ONE};
-use crate::ui::{self, DeviceStatus};
+use crate::ui::{self, AlertIcon, DeviceStatus};
 
 const RAD: f32 = PI / 180.0;
 pub const NB: usize = 8;
@@ -145,6 +145,7 @@ pub struct Face {
     blink_sy: f32,
     plate: Option<Plate>,
     alert_layer: Option<Layer>,
+    alert_icon: AlertIcon,
     glow: Option<Glow>,
     hud: Vec<String>,
     device: Option<DeviceStatus>,
@@ -206,6 +207,7 @@ impl Face {
             blink_sy: 1.0,
             plate: None,
             alert_layer: None,
+            alert_icon: AlertIcon::Bang,
             glow: None,
             hud: Vec::new(),
             device: None,
@@ -227,6 +229,8 @@ impl Face {
             }
         }
         self.cfg = cfg;
+        // the alert text is the page's again, so its glyph is too
+        self.alert_icon = AlertIcon::Bang;
     }
 
     pub fn set_expr(&mut self, e: Expr) {
@@ -274,13 +278,22 @@ impl Face {
     }
     /// Show an alert banner with custom text.
     pub fn alert(&mut self, title: &str, body: &str) {
+        self.alert_with(AlertIcon::Bang, title, body);
+    }
+    /// Show an alert banner with custom text and this glyph in its badge.
+    pub fn alert_with(&mut self, icon: AlertIcon, title: &str, body: &str) {
+        self.alert_icon = icon;
         self.cfg.al_title = title.to_string();
         self.cfg.al_body = body.to_string();
         self.set_overlay(Overlay::Alert);
     }
     /// Show a system notification that dismisses itself after `secs`.
     pub fn notify(&mut self, title: &str, body: &str, secs: f32) {
-        self.alert(title, body);
+        self.notify_with(AlertIcon::Bang, title, body, secs);
+    }
+    /// The same with this glyph in its badge.
+    pub fn notify_with(&mut self, icon: AlertIcon, title: &str, body: &str, secs: f32) {
+        self.alert_with(icon, title, body);
         self.ov_timeout = Some(secs);
     }
     /// Show the loading overlay with custom text.
@@ -764,18 +777,19 @@ impl Face {
                     Some(((c + r * 0.25) as usize, ((c + r * 0.7) as usize).min(frame.h - 1)))
                 }
                 Overlay::Alert => {
+                    let icon = self.alert_icon;
                     let band = ((c - r * 0.9).max(0.0) as usize, ((c - r * 0.3) as usize).min(frame.h - 1));
                     if self.ov_a > 0.995 {
                         // settled: composite a cached layer instead of re-rasterising shapes and text
-                        let key = (cfg.al_title.trim().to_string(), cfg.al_body.trim().to_string(), pal.alert, frame.w, frame.h);
+                        let key = (cfg.al_title.trim().to_string(), cfg.al_body.trim().to_string(), pal.alert, self.alert_icon, frame.w, frame.h);
                         if self.alert_layer.as_ref().map(|l| l.key != key).unwrap_or(true) {
                             self.alert_layer = Some(Layer::build(frame.w, frame.h, band, key, |f| {
-                                ui::draw_alert(f, raster, c, r, 1.0, pal.alert, cfg.al_title.trim(), cfg.al_body.trim())
+                                ui::draw_alert(f, raster, c, r, 1.0, pal.alert, icon, cfg.al_title.trim(), cfg.al_body.trim())
                             }));
                         }
                         self.alert_layer.as_ref().unwrap().composite(frame);
                     } else {
-                        ui::draw_alert(frame, raster, c, r, a, pal.alert, cfg.al_title.trim(), cfg.al_body.trim());
+                        ui::draw_alert(frame, raster, c, r, a, pal.alert, icon, cfg.al_title.trim(), cfg.al_body.trim());
                     }
                     Some(band)
                 }
@@ -1192,7 +1206,7 @@ fn vec_u8(n: usize, v: u8) -> Vec<u8> {
 /// A cached overlay over rows `y0..=y1`. Source-over blends are affine in the background, so each
 /// pixel is `out = p + bg * t / 255`; `p` and `t` come from drawing once on black and once on white.
 struct Layer {
-    key: (String, String, Rgb, usize, usize),
+    key: (String, String, Rgb, AlertIcon, usize, usize),
     y0: usize,
     y1: usize,
     p: Vec<[u8; 3]>,
@@ -1200,7 +1214,7 @@ struct Layer {
 }
 
 impl Layer {
-    fn build(w: usize, h: usize, (y0, y1): (usize, usize), key: (String, String, Rgb, usize, usize), mut draw: impl FnMut(&mut Frame)) -> Layer {
+    fn build(w: usize, h: usize, (y0, y1): (usize, usize), key: (String, String, Rgb, AlertIcon, usize, usize), mut draw: impl FnMut(&mut Frame)) -> Layer {
         let mut black = Frame::new(w, h);
         let mut white = Frame::new(w, h);
         white.clear(Rgb::WHITE);

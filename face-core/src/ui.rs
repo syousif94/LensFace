@@ -374,9 +374,48 @@ pub fn draw_hud(f: &mut Frame, ras: &mut Raster, c: f32, r: f32, lines: &[String
     Some((floorf(y).max(0.0) as usize, ((y + h) as usize + 1).min(f.h - 1)))
 }
 
+/// The glyph in an alert banner's badge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlertIcon {
+    /// Exclamation mark.
+    #[default]
+    Bang,
+    /// Wi-Fi fan, for anything about the network.
+    Wifi,
+}
+
+/// Part of a ring between angles `a0` and `a1`, with round ends.
+fn arc(cx: f32, cy: f32, rad: f32, w: f32, a0: f32, a1: f32) -> Vec<Pt> {
+    const N: usize = 12;
+    let (ro, ri) = (rad + w / 2.0, rad - w / 2.0);
+    let at = |a: f32, r: f32| (cx + cosf(a) * r, cy + sinf(a) * r);
+    let mut v = Vec::with_capacity(2 * N + 16);
+    v.extend((0..=N).map(|k| at(a0 + (a1 - a0) * k as f32 / N as f32, ro)));
+    let cap = |v: &mut Vec<Pt>, a: f32, from: f32| {
+        let (ex, ey) = at(a, rad);
+        v.extend((1..6).map(|k| {
+            let t = from + k as f32 / 6.0 * PI;
+            (ex + cosf(t) * w / 2.0, ey + sinf(t) * w / 2.0)
+        }));
+    };
+    cap(&mut v, a1, a1);
+    v.extend((0..=N).map(|k| at(a1 + (a0 - a1) * k as f32 / N as f32, ri)));
+    cap(&mut v, a0, a0 + PI);
+    v
+}
+
+/// Wi-Fi fan filling a badge of radius `r` centred on (`cx`, `cy`): a dot with two arcs above it.
+fn wifi_glyph(f: &mut Frame, ras: &mut Raster, cx: f32, cy: f32, r: f32, a: f32) {
+    let by = cy + r * 0.4;
+    ras.fill(f, &disc(cx, by, r * 0.16), Paint::Over(Rgb::WHITE, a));
+    for rad in [0.5, 0.88] {
+        ras.fill(f, &arc(cx, by, r * rad, r * 0.2, -PI * 0.75, -PI * 0.25), Paint::Over(Rgb::WHITE, a));
+    }
+}
+
 /// iOS-style notification banner that drops in from the top.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_alert(f: &mut Frame, ras: &mut Raster, c: f32, r: f32, a: f32, icon: Rgb, title: &str, body: &str) {
+pub fn draw_alert(f: &mut Frame, ras: &mut Raster, c: f32, r: f32, a: f32, badge: Rgb, icon: AlertIcon, title: &str, body: &str) {
     let (w, h) = (r * 1.24, r * 0.27);
     let x = c - w / 2.0;
     let y = c - r * 0.66 - (1.0 - a) * r * 0.18;
@@ -394,9 +433,14 @@ pub fn draw_alert(f: &mut Frame, ras: &mut Raster, c: f32, r: f32, a: f32, icon:
 
     let ir = h * 0.33;
     let (ix, iy) = xf((x + h * 0.5, y + h / 2.0));
-    ras.fill(f, &disc(ix, iy, ir * s), Paint::Over(icon, a));
-    let bang = FontRenderer::new::<fonts::u8g2_font_helvB24_tf>();
-    text(f, &bang, "!", ix, iy + ir * 0.04, VerticalPosition::Center, HorizontalAlignment::Center, Rgb::WHITE, a);
+    ras.fill(f, &disc(ix, iy, ir * s), Paint::Over(badge, a));
+    match icon {
+        AlertIcon::Bang => {
+            let bang = FontRenderer::new::<fonts::u8g2_font_helvB24_tf>();
+            text(f, &bang, "!", ix, iy + ir * 0.04, VerticalPosition::Center, HorizontalAlignment::Center, Rgb::WHITE, a);
+        }
+        AlertIcon::Wifi => wifi_glyph(f, ras, ix, iy, ir * s, a),
+    }
 
     let tx0 = x + h * 0.5 + ir + h * 0.2;
     let max_w = (x + w - h * 0.42 - tx0) * s;

@@ -13,6 +13,7 @@ mod input;
 mod mic;
 mod net;
 mod openrouter;
+mod ota;
 mod rtc;
 mod speaker;
 mod state;
@@ -37,7 +38,7 @@ use face_core::menu::{next_background, Menu, MenuInfo, MenuItem};
 use face_core::planner::Due;
 use face_core::raster::Raster;
 use face_core::wifi_ui::{bars, Action, Net, WifiUi};
-use face_core::{DeviceStatus, Expr, Face, Frame, Imu, Overlay, Rgb};
+use face_core::{AlertIcon, DeviceStatus, Expr, Face, Frame, Imu, Overlay, Rgb};
 use input::BtnEv;
 use log::{error, info, warn};
 use state::{Cmd, NetCmd, Shared};
@@ -163,9 +164,11 @@ fn main() -> Result<()> {
         }
         Err(e) => {
             error!("setup page failed to start: {e}");
-            shared.push(Cmd::Alert("No setup page".into(), "Try restarting".into(), Some(10.0)));
+            shared.push(Cmd::Alert(AlertIcon::Bang, "No setup page".into(), "Try restarting".into(), Some(10.0)));
         }
     }
+    // everything came up, so firmware that arrived as an update gets to stay
+    ota::confirm();
     // returning frees this task's stack; the other threads keep running
     Ok(())
 }
@@ -255,8 +258,8 @@ fn apply(face: &mut Face, cmd: Cmd) {
         Cmd::Loading(t) => face.loading(&t),
         Cmd::Caption(t) => face.set_caption(&t),
         Cmd::Working(t) => face.set_working(t.as_deref()),
-        Cmd::Alert(t, b, Some(secs)) => face.notify(&t, &b, secs),
-        Cmd::Alert(t, b, None) => face.alert(&t, &b),
+        Cmd::Alert(icon, t, b, Some(secs)) => face.notify_with(icon, &t, &b, secs),
+        Cmd::Alert(icon, t, b, None) => face.alert_with(icon, &t, &b),
     }
 }
 
@@ -348,6 +351,7 @@ fn render_loop(
                 warn!("{e}");
             }
         }
+        shared.busy.store(voice.busy() || ring.is_some(), Ordering::Release);
         face.set_voice(if ring.is_some() && !voice.busy() { None } else { voice.speaker.mouth() });
 
         if level_at.map_or(true, |t| t.elapsed() >= STATUS_PERIOD) {
@@ -495,10 +499,14 @@ fn render_loop(
             match bev {
                 BtnEv::ClickA | BtnEv::HoldA if voice.busy() => voice.cancel(),
                 BtnEv::ClickB if voice.busy() => voice.next(),
+                BtnEv::ClickB if shared.updating.load(Ordering::Acquire) => face.notify("Updating", "Chat again after the restart", 2.5),
                 BtnEv::ClickB if mic.is_none() => face.notify("Can't listen", "The microphone didn't start", 2.0),
                 BtnEv::ClickB => match voice.ready() {
                     Ok(()) => voice.begin(),
-                    Err(why) => face.notify("Can't chat yet", why, 2.5),
+                    Err(why) => {
+                        let offline = shared.net.lock().unwrap().sta_ip.is_none();
+                        face.notify_with(if offline { AlertIcon::Wifi } else { AlertIcon::Bang }, "Can't chat yet", why, 2.5)
+                    }
                 },
                 BtnEv::ClickA => {
                     asleep = true;

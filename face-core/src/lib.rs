@@ -28,4 +28,4 @@ pub use anim::{Expr, Viseme};
 pub use config::{FaceConfig, Rgb};
 pub use face::{Face, Imu, Overlay, NB};
 pub use raster::Frame;
-pub use ui::DeviceStatus;
+pub use ui::{AlertIcon, DeviceStatus};

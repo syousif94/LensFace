@@ -233,7 +233,7 @@ impl Voice {
                     let go_on = !history.is_empty();
                     self.if_live(turn, |b| {
                         self.settle();
-                        self.shared.push(Cmd::Alert("Can't answer".into(), e.to_string(), Some(4.0)));
+                        self.shared.push(Cmd::Alert(face_core::AlertIcon::Bang, "Can't answer".into(), e.to_string(), Some(4.0)));
                         if !go_on {
                             *b = Inbox { turn, ..Default::default() };
                         }

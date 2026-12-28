@@ -85,8 +85,10 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="1" step="0.01" value="0.8"><output data-for="volume"></output></div>
       <div class="checks">
         <label><input type="checkbox" id="apAlways" checked> Keep setup hotspot on</label>
+        <label><input type="checkbox" id="autoUpdate" checked> Install updates automatically</label>
       </div>
-      <div class="btns"><button id="reboot">Restart</button></div>
+      <div class="devline" id="fwStatus"></div>
+      <div class="btns"><button id="update">Check for updates</button><button id="reboot">Restart</button></div>
       <p class="note">With an OpenRouter key saved and Wi-Fi connected, press the right button and talk; the face shows your words as you speak. Press it again to send them. It answers out loud, then listens for the next question until you press the left button. Left button: end a chat, sleep or wake the screen, or hold it for the menu.</p>
     </div>
 
@@ -716,7 +718,7 @@ async function copyText(t, label){ try{ await navigator.clipboard.writeText(t); 
 
 // ---- Config: saved on the device (debounced), download, load, reset
 const S_RANGES = ids.filter(i=>!['pitch','yaw','roll'].includes(i));
-const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways'];
+const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways','autoUpdate'];
 const S_TEXT = ['res','size','cBg','cEye','cMouth','cAlert','cIris','cuc','lstyle','cGlow','cGlow2','txt','ldTxt','alTitle','alBody'];
 function getCfg(){ const c={app:'lensed-face',version:1};
   S_RANGES.forEach(i=>c[i]=+$(i).value); S_CHECKS.forEach(i=>c[i]=$(i).checked); S_TEXT.forEach(i=>c[i]=$(i).value); c.expr=expr; return c; }
@@ -782,6 +784,16 @@ function showDevice(d){
   if (n.ap_on) parts.push('hotspot ' + n.ap_ssid);
   $('devStatus').textContent = parts.join(' · ');
   deviceOnline = !!n.sta_ip;
+  const u = d.update || {}, v = 'Firmware ' + d.version;
+  $('fwStatus').textContent = ({
+    checking: v + ' · looking for updates...',
+    current: v + ' · up to date',
+    available: v + ' · ' + u.latest + ' is ready to install',
+    installing: v + ' · installing ' + u.latest + ', ' + u.percent + '%',
+    failed: v + ' · update failed: ' + u.error,
+  })[u.phase] || v;
+  $('update').textContent = u.phase === 'available' ? 'Install ' + u.latest : 'Check for updates';
+  $('update').disabled = u.phase === 'checking' || u.phase === 'installing';
 }
 let deviceOnline = false, savedSsid = '';
 const passHint = () => { $('wpass').placeholder = savedSsid && $('ssid').value.trim() === savedSsid ? 'Saved — leave blank to keep it' : ''; };
@@ -815,6 +827,7 @@ setInterval(()=>refresh(false), 5000);
 { const sl = setListen; setListen = v => { sl(v); send({listen: v}); }; }
 $('speak').addEventListener('click', () => { const t=$('txt').value.trim(); if (t) send({speak: t}); });
 $('stop').addEventListener('click', () => send({stop: true}));
+$('update').onclick = () => post('/api/update', {}).then(()=>refresh(false)).catch(e=>{ $('fwStatus').textContent = e.message; });
 $('reboot').onclick = () => post('/api/reboot', {}).then(()=>stat('wstat','Restarting...')).catch(e=>stat('wstat', e.message, true));
 
 // Wi-Fi
