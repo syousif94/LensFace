@@ -1,0 +1,11 @@
+[package]
+name = "face-sim"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop simulator: renders the face to PNG frames so changes can be checked without hardware."
+license = "MIT"
+
+[dependencies]
+face-core = { path = "../face-core" }
+png = "0.17"
+serde_json = "1"

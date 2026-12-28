@@ -1,0 +1,364 @@
+//! HTTP server: the setup page plus a small JSON API, and captive-portal redirects.
+//!
+//! | Method | Path                        | Body / query                          |
+//! |--------|-----------------------------|---------------------------------------|
+//! | GET    | `/`                         | setup page                            |
+//! | GET    | `/api/state`                | → `{config, device}`                  |
+//! | POST   | `/api/config`               | face config object (merged, saved)    |
+//! | POST   | `/api/action`               | `{expr|overlay|listen|speak|stop|alert|loading}` |
+//! | GET    | `/api/scan`                 | → `[{ssid, rssi, secure}]`            |
+//! | POST   | `/api/wifi`                 | `{ssid, pass}`                        |
+//! | POST   | `/api/wifi/forget`          |                                       |
+//! | POST   | `/api/openrouter/key`       | `{key}` (checked against /api/v1/key) |
+//! | GET    | `/api/openrouter/models`    | `?kind=chat|stt|tts`                  |
+//! | POST   | `/api/openrouter/models`    | `{chat, stt, tts, voice}`             |
+//! | GET    | `/api/openrouter/voices`    | `?model=` (a text-to-speech model)    |
+//! | POST   | `/api/reboot`               |                                       |
+
+use crate::net::{self, AP_IP};
+use crate::openrouter::{self, Kind};
+use crate::state::{Cmd, Shared};
+use crate::store::Models;
+use anyhow::{bail, Result};
+use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
+use esp_idf_svc::http::Method;
+use esp_idf_svc::io::Write;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+static INDEX_HTML: &str = include_str!("../web/index.html");
+
+type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
+
+fn read_body(req: &mut Req, max: usize) -> Result<Vec<u8>> {
+    let len: usize = req.header("Content-Length").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    if len > max {
+        bail!("body too large ({len} bytes)");
+    }
+    let mut buf = vec![0u8; len];
+    let mut off = 0;
+    while off < len {
+        let n = req.read(&mut buf[off..])?;
+        if n == 0 {
+            break;
+        }
+        off += n;
+    }
+    buf.truncate(off);
+    Ok(buf)
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(req: &mut Req) -> Result<T> {
+    let body = read_body(req, 32 * 1024)?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+fn send_json<T: Serialize>(req: Req, status: u16, v: &T) -> Result<()> {
+    let body = serde_json::to_vec(v)?;
+    let mut resp = req.into_response(
+        status,
+        None,
+        &[("Content-Type", "application/json"), ("Cache-Control", "no-store")],
+    )?;
+    resp.write_all(&body)?;
+    Ok(())
+}
+
+fn ok(req: Req) -> Result<()> {
+    send_json(req, 200, &json!({ "ok": true }))
+}
+
+fn fail(req: Req, status: u16, msg: impl core::fmt::Display) -> Result<()> {
+    send_json(req, status, &json!({ "ok": false, "error": msg.to_string() }))
+}
+
+fn query<'a>(uri: &'a str, key: &str) -> Option<&'a str> {
+    uri.split_once('?')?.1.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then_some(v)
+    })
+}
+
+fn key_hint(key: &str) -> Option<String> {
+    if key.len() < 8 {
+        return None;
+    }
+    Some(format!("{}...{}", &key[..6], &key[key.len() - 4..]))
+}
+
+/// Redirect captive-portal probes (and any unknown page) to the setup page on the hotspot.
+fn redirect(req: Req) -> Result<()> {
+    let host = req.header("Host").unwrap_or("").to_string();
+    let ap = AP_IP.to_string();
+    let to = if host.is_empty() || host == ap { "/".to_string() } else { format!("http://{ap}/") };
+    req.into_response(302, Some("Found"), &[("Location", to.as_str()), ("Cache-Control", "no-store")])?;
+    Ok(())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Action {
+    expr: Option<String>,
+    overlay: Option<String>,
+    listen: Option<bool>,
+    speak: Option<String>,
+    stop: Option<bool>,
+    alert: Option<AlertBody>,
+    loading: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AlertBody {
+    title: String,
+    body: String,
+    secs: Option<f64>, // not f32: see face_core::config::de_f32
+}
+
+#[derive(Deserialize)]
+struct WifiBody {
+    ssid: String,
+    #[serde(default)]
+    pass: String,
+}
+
+#[derive(Deserialize)]
+struct KeyBody {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct ModelsBody {
+    #[serde(default)]
+    chat: String,
+    #[serde(default)]
+    stt: String,
+    #[serde(default)]
+    tts: String,
+    #[serde(default)]
+    voice: String,
+}
+
+pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttpServer<'static>> {
+    let mut server = EspHttpServer::new(&Configuration {
+        stack_size: 20 * 1024, // TLS + JSON parsing happen inside handlers
+        max_uri_handlers: 32,
+        max_open_sockets: 7,
+        uri_match_wildcard: true,
+        lru_purge_enable: true,
+        ..Default::default()
+    })?;
+
+    for path in ["/", "/index.html"] {
+        server.fn_handler(path, Method::Get, |req| -> Result<()> {
+            let mut resp = req.into_response(
+                200,
+                None,
+                &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")],
+            )?;
+            resp.write_all(INDEX_HTML.as_bytes())?;
+            Ok(())
+        })?;
+    }
+
+    let s = shared.clone();
+    server.fn_handler("/api/state", Method::Get, move |req| -> Result<()> {
+        let net = s.net.lock().unwrap().clone();
+        let (key, models) = {
+            let st = s.settings.lock().unwrap();
+            (st.or_key.clone(), st.models.clone())
+        };
+        let free = unsafe { esp_idf_svc::sys::esp_get_free_heap_size() };
+        send_json(
+            req,
+            200,
+            &json!({
+                "config": s.face_json(),
+                "device": {
+                    "net": net,
+                    "has_key": !key.is_empty(),
+                    "key_hint": key_hint(&key),
+                    "models": models,
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "free_heap": free,
+                }
+            }),
+        )
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/config", Method::Post, move |mut req| -> Result<()> {
+        let v: serde_json::Value = match read_json(&mut req) {
+            Ok(v) => v,
+            Err(e) => return fail(req, 400, e),
+        };
+        match s.merge_face(v) {
+            Ok(()) => ok(req),
+            Err(e) => fail(req, 400, e),
+        }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/action", Method::Post, move |mut req| -> Result<()> {
+        let a: Action = match read_json(&mut req) {
+            Ok(a) => a,
+            Err(e) => return fail(req, 400, e),
+        };
+        if let Some(e) = a.expr {
+            s.push(Cmd::Expr(e));
+        }
+        if let Some(o) = a.overlay {
+            s.push(Cmd::Overlay(o));
+        }
+        if let Some(l) = a.listen {
+            s.push(Cmd::Listen(l));
+        }
+        if let Some(t) = a.speak {
+            s.push(Cmd::Speak(t));
+        }
+        if a.stop == Some(true) {
+            s.push(Cmd::StopSpeaking);
+        }
+        if let Some(t) = a.loading {
+            s.push(Cmd::Loading(t));
+        }
+        if let Some(al) = a.alert {
+            s.push(Cmd::Alert(al.title, al.body, al.secs.map(|s| s as f32)));
+        }
+        ok(req)
+    })?;
+
+    let w = wifi.clone();
+    server.fn_handler("/api/scan", Method::Get, move |req| -> Result<()> {
+        match net::scan(&w) {
+            Ok(list) => {
+                let v: Vec<_> = list.into_iter().map(|(ssid, rssi, secure)| json!({"ssid": ssid, "rssi": rssi, "secure": secure})).collect();
+                send_json(req, 200, &v)
+            }
+            Err(e) => fail(req, 500, e),
+        }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/wifi", Method::Post, move |mut req| -> Result<()> {
+        let b: WifiBody = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        if let Err(e) = s.set_wifi(&b.ssid, &b.pass) {
+            return fail(req, 400, e);
+        }
+        ok(req)?;
+        s.reconnect();
+        Ok(())
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/wifi/forget", Method::Post, move |req| -> Result<()> {
+        s.store.forget_wifi()?;
+        {
+            let mut st = s.settings.lock().unwrap();
+            st.ssid.clear();
+            st.pass.clear();
+        }
+        ok(req)?;
+        s.reconnect();
+        Ok(())
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/openrouter/key", Method::Post, move |mut req| -> Result<()> {
+        let b: KeyBody = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        let key = b.key.trim().to_string();
+        if key.is_empty() {
+            s.store.save_key("")?;
+            s.settings.lock().unwrap().or_key.clear();
+            return ok(req);
+        }
+        if s.net.lock().unwrap().sta_ip.is_none() {
+            return fail(req, 409, "Connect the face to Wi-Fi first, so it can reach OpenRouter");
+        }
+        match openrouter::check_key(&key) {
+            Ok(info) => {
+                s.store.save_key(&key)?;
+                s.settings.lock().unwrap().or_key = key.clone();
+                send_json(req, 200, &json!({"ok": true, "info": info, "key_hint": key_hint(&key)}))
+            }
+            Err(e) => fail(req, 400, e),
+        }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/openrouter/models", Method::Get, move |req| -> Result<()> {
+        let kind = match query(req.uri(), "kind").and_then(Kind::parse) {
+            Some(k) => k,
+            None => return fail(req, 400, "kind must be chat, stt or tts"),
+        };
+        if s.net.lock().unwrap().sta_ip.is_none() {
+            return fail(req, 409, "Connect the face to Wi-Fi first, so it can reach OpenRouter");
+        }
+        let key = s.settings.lock().unwrap().or_key.clone();
+        match openrouter::list_models(&key, kind) {
+            Ok(models) => send_json(req, 200, &json!({"ok": true, "models": models})),
+            Err(e) => fail(req, 502, e),
+        }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/openrouter/models", Method::Post, move |mut req| -> Result<()> {
+        let b: ModelsBody = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        let m = Models { chat: b.chat, stt: b.stt, tts: b.tts, voice: b.voice };
+        s.store.save_models(&m)?;
+        s.settings.lock().unwrap().models = m;
+        ok(req)
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/openrouter/voices", Method::Get, move |req| -> Result<()> {
+        let Some(model) = query(req.uri(), "model").map(str::to_string) else {
+            return fail(req, 400, "model is missing");
+        };
+        if s.net.lock().unwrap().sta_ip.is_none() {
+            return fail(req, 409, "Connect the face to Wi-Fi first, so it can reach OpenRouter");
+        }
+        let key = s.settings.lock().unwrap().or_key.clone();
+        match openrouter::voices(&key, &model) {
+            Ok(v) => send_json(req, 200, &json!({"ok": true, "voices": v})),
+            Err(e) => fail(req, 502, e),
+        }
+    })?;
+
+    server.fn_handler("/api/reboot", Method::Post, |req| -> Result<()> {
+        ok(req)?;
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            unsafe { esp_idf_svc::sys::esp_restart() };
+        });
+        Ok(())
+    })?;
+
+    // Captive-portal probes from Android, iOS/macOS, Windows, Firefox — then everything else.
+    for path in [
+        "/generate_204",
+        "/gen_204",
+        "/hotspot-detect.html",
+        "/library/test/success.html",
+        "/ncsi.txt",
+        "/connecttest.txt",
+        "/redirect",
+        "/canonical.html",
+        "/success.txt",
+        "/*",
+    ] {
+        server.fn_handler(path, Method::Get, redirect)?;
+    }
+
+    Ok(server)
+}

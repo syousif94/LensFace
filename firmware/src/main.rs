@@ -1,0 +1,702 @@
+//! Lensed robot face for the M5Stack StopWatch (ESP32-S3).
+//!
+//! Boot: power rails (PMIC + IO expander) → AMOLED → IMU → setup hotspot + captive portal → join the
+//! saved Wi-Fi. A render thread on core 1 animates the face (face-core) and pushes changed rows to
+//! the panel; the web page edits the same config JSON as the browser prototype.
+
+mod agent;
+mod board;
+mod display;
+mod dns;
+mod imu;
+mod input;
+mod mic;
+mod net;
+mod openrouter;
+mod rtc;
+mod speaker;
+mod state;
+mod store;
+mod voice;
+mod web;
+
+use anyhow::Result;
+use esp_idf_svc::eventloop::EspSystemEventLoop;
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::hal::delay::FreeRtos;
+use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
+use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
+use esp_idf_svc::hal::units::Hertz;
+use esp_idf_svc::nvs::EspDefaultNvsPartition;
+use esp_idf_svc::sntp::{EspSntp, SntpConf};
+use face_core::clock::minute_of_day;
+use face_core::gesture::{Ev, Gesture};
+use face_core::lists::ListUi;
+use face_core::menu::{next_background, Menu, MenuInfo, MenuItem};
+use face_core::planner::Due;
+use face_core::raster::Raster;
+use face_core::wifi_ui::{bars, Action, Net, WifiUi};
+use face_core::{DeviceStatus, Expr, Face, Frame, Imu, Overlay, Rgb};
+use input::BtnEv;
+use log::{error, info, warn};
+use state::{Cmd, NetCmd, Shared};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FRAME_TIME: Duration = Duration::from_millis(33); // ~30 fps cap
+const STATUS_PERIOD: Duration = Duration::from_secs(1);
+/// Internal RAM, because this thread saves settings to flash; about 9 KB is used.
+const RENDER_STACK: usize = 20 * 1024;
+/// Below this charge the power LED blinks; otherwise it stays off.
+const LOW_BATTERY: u8 = 10;
+const BLINK_EVERY: u128 = 4000;
+const BLINK_MS: u128 = 700;
+/// How long a timer or reminder rings, how often it chimes, and how long it buzzes each time.
+const RING_FOR: Duration = Duration::from_secs(60);
+const RING_EVERY: u128 = 2000;
+const BUZZ_MS: u128 = 400;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Screen {
+    Face,
+    Wifi,
+    Menu,
+    Timers,
+    Notes,
+}
+
+/// A timer or reminder that is going off.
+struct Ring {
+    due: Due,
+    since: Instant,
+    chimes: u128,
+    /// The screen was off, so it goes off again if nobody reacts.
+    woke: bool,
+}
+
+/// Two soft bell notes for the speaker.
+fn chime() -> Vec<i16> {
+    let rate = mic::RATE as f32;
+    let bell = |t: f32, hz: f32| if t < 0.0 { 0.0 } else { (t * 200.0).min(1.0) * (-t * 7.0).exp() * (t * hz * std::f32::consts::TAU).sin() };
+    (0..mic::RATE * 9 / 10).map(|i| i as f32 / rate).map(|t| ((bell(t, 880.0) + bell(t - 0.18, 1174.7)) * 11_000.0) as i16).collect()
+}
+
+fn main() -> Result<()> {
+    esp_idf_svc::sys::link_patches();
+    esp_idf_svc::log::EspLogger::initialize_default();
+    info!("lensed face {}", env!("CARGO_PKG_VERSION"));
+
+    let p = Peripherals::take()?;
+    let sysloop = EspSystemEventLoop::take()?;
+    let nvs = EspDefaultNvsPartition::take()?;
+
+    let store = store::Store::new(nvs.clone())?;
+    let settings = store.load();
+    let shared = Arc::new(Shared::new(store, settings));
+
+    // --- power rails, then the panel
+    let mut i2c = I2cDriver::new(p.i2c0, p.pins.gpio47, p.pins.gpio48, &I2cConfig::new().baudrate(Hertz(100_000)))?; // PMIC's default speed; the factory firmware runs the bus at 100 kHz
+    let board = board::Board::power_up(&mut i2c)?;
+    match rtc::load(&mut i2c) {
+        Ok(true) => info!("time set from the clock chip"),
+        Ok(false) => info!("the clock chip has no time yet"),
+        Err(e) => warn!("{e}"),
+    }
+    let display = display::Display::new()?;
+    let speaker = speaker::Speaker::default();
+    let voice = voice::start(shared.clone(), speaker.clone())?;
+    let mic = mic::start(p.i2s0, p.pins.gpio17, p.pins.gpio16, p.pins.gpio21, p.pins.gpio18, p.pins.gpio15, &mut i2c, voice.clone());
+    let mic = match mic.and_then(|(levels, tx)| speaker.start(tx).map(|()| levels)) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            warn!("audio unavailable: {e}");
+            None
+        }
+    };
+    let buttons = match input::Buttons::new(p.pins.gpio2, p.pins.gpio1) {
+        Ok(b) => Some(b),
+        Err(e) => {
+            warn!("buttons unavailable: {e}");
+            None
+        }
+    };
+
+    // --- render thread, pinned to core 1 (Wi-Fi lives on core 0)
+    ThreadSpawnConfiguration {
+        name: Some(c"render"),
+        stack_size: RENDER_STACK,
+        priority: 5,
+        pin_to_core: Some(Core::Core1),
+        ..Default::default()
+    }
+    .set()?;
+    let sh = shared.clone();
+    // std's Builder stack size wins over ThreadSpawnConfiguration's
+    std::thread::Builder::new().stack_size(RENDER_STACK).spawn(move || render_loop(display, board, i2c, buttons, mic, voice, sh))?;
+    ThreadSpawnConfiguration::default().set()?;
+
+    // --- network: hotspot + captive portal + saved Wi-Fi
+    let wifi = Arc::new(Mutex::new(net::create(p.modem, sysloop, nvs)?));
+    net::spawn(wifi.clone(), shared.clone())?;
+    let sh = shared.clone();
+    match EspSntp::new_with_callback(&SntpConf::default(), move |_| sh.time_synced.store(true, Ordering::Release)) {
+        Ok(sntp) => std::mem::forget(sntp),
+        Err(e) => warn!("no network time: {e}"),
+    }
+    if let Err(e) = dns::spawn(net::AP_IP) {
+        error!("captive DNS failed to start: {e}");
+    }
+    let web = web::start(shared.clone(), wifi);
+    let (free, block) = unsafe {
+        use esp_idf_svc::sys::{heap_caps_get_free_size, heap_caps_get_largest_free_block, MALLOC_CAP_INTERNAL};
+        (heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL))
+    };
+    info!("internal RAM: {free} bytes free, largest block {block}");
+    match web {
+        Ok(server) => {
+            info!("setup page at http://{}/", net::AP_IP);
+            std::mem::forget(server);
+        }
+        Err(e) => {
+            error!("setup page failed to start: {e}");
+            shared.push(Cmd::Alert("No setup page".into(), "Try restarting".into(), Some(10.0)));
+        }
+    }
+    // returning frees this task's stack; the other threads keep running
+    Ok(())
+}
+
+/// Spawn a thread with its stack in PSRAM, since internal RAM is scarce. It must never write flash.
+fn spawn_psram(name: &str, stack: usize, f: impl FnOnce() + Send + 'static) -> Result<()> {
+    ThreadSpawnConfiguration { stack_alloc_caps: MallocCap::Spiram | MallocCap::Cap8bit, ..Default::default() }.set()?;
+    let spawned = std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(f);
+    ThreadSpawnConfiguration::default().set()?;
+    spawned?;
+    Ok(())
+}
+
+/// Frame timing for the debug HUD, averaged over half-second windows.
+struct HudStats {
+    since: Instant,
+    frames: u32,
+    draw: Duration,
+    flush: Duration,
+    shown: (f32, f32, f32),
+}
+
+impl HudStats {
+    fn new() -> Self {
+        Self { since: Instant::now(), frames: 0, draw: Duration::ZERO, flush: Duration::ZERO, shown: (0.0, 0.0, 0.0) }
+    }
+
+    fn frame(&mut self, draw: Duration, flush: Duration) {
+        self.frames += 1;
+        self.draw += draw;
+        self.flush += flush;
+    }
+
+    fn due(&mut self) -> bool {
+        let el = self.since.elapsed();
+        if el < Duration::from_millis(500) || self.frames == 0 {
+            return false;
+        }
+        let n = self.frames as f32;
+        self.shown = (n / el.as_secs_f32(), self.draw.as_secs_f32() * 1000.0 / n, self.flush.as_secs_f32() * 1000.0 / n);
+        *self = Self { shown: self.shown, ..Self::new() };
+        true
+    }
+
+    fn lines(&self, shared: &Shared, touch: &input::Touch, (a, b): (bool, bool), imu: Imu, taps: u32, mic: Option<mic::Levels>, listening: bool) -> Vec<String> {
+        use esp_idf_svc::sys::{heap_caps_get_free_size, MALLOC_CAP_INTERNAL, MALLOC_CAP_SPIRAM};
+        let n = shared.net.lock().unwrap().clone();
+        let t = touch.last;
+        let (int, ext) = unsafe { (heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) };
+        let (fps, draw, flush) = self.shown;
+        vec![
+            format!("{fps:4.1} fps  draw {draw:3.0}  push {flush:3.0} ms"),
+            format!("touch {} {:3},{:3} taps {} err {}", if t.down { "DOWN" } else { "up  " }, t.x, t.y, taps, touch.errors),
+            match mic {
+                Some(m) => format!("mic {:6.1} dBFS  {}", m.db, if listening { "LISTENING" } else { "" }),
+                None => "mic unavailable".to_string(),
+            },
+            format!("btn A {}  B {}", if a { "DOWN" } else { "up" }, if b { "DOWN" } else { "up" }),
+            format!("imu p{:6.1} y{:6.1} r{:6.1}", imu.pitch, imu.yaw, imu.roll),
+            format!("heap {}k int  {}k psram", int / 1024, ext / 1024),
+            match &n.sta_ip {
+                Some(ip) => format!("wifi {ip}"),
+                None if n.connecting => format!("wifi joining {}", n.sta_ssid),
+                None if n.sta_ssid.is_empty() => "wifi not set up".to_string(),
+                None => format!("wifi offline ({})", n.sta_ssid),
+            },
+            if n.ap_on { format!("ap   {} {}", n.ap_ip, n.ap_ssid) } else { "ap   off".to_string() },
+        ]
+    }
+}
+
+fn apply(face: &mut Face, cmd: Cmd) {
+    match cmd {
+        Cmd::Expr(e) => {
+            if let Some(e) = Expr::from_name(&e) {
+                face.set_expr(e)
+            }
+        }
+        Cmd::Overlay(o) => {
+            if let Some(o) = Overlay::from_name(&o) {
+                face.set_overlay(o)
+            }
+        }
+        Cmd::Listen(on) => face.set_listening(on),
+        Cmd::Speak(t) => face.speak(&t),
+        Cmd::StopSpeaking => face.stop_speaking(),
+        Cmd::Loading(t) => face.loading(&t),
+        Cmd::Caption(t) => face.set_caption(&t),
+        Cmd::Working(t) => face.set_working(t.as_deref()),
+        Cmd::Alert(t, b, Some(secs)) => face.notify(&t, &b, secs),
+        Cmd::Alert(t, b, None) => face.alert(&t, &b),
+    }
+}
+
+fn menu_info(shared: &Shared, battery: &mut board::Battery<input::Bus>) -> MenuInfo {
+    let n = shared.net.lock().unwrap();
+    MenuInfo {
+        battery: battery.percent().map_or("Unknown".into(), |p| format!("{p}%")),
+        power: battery.describe(),
+        ip: match &n.sta_ip {
+            Some(ip) => ip.clone(),
+            None if n.connecting => "Connecting...".into(),
+            None => "Not connected".into(),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_loop(
+    mut display: display::Display,
+    board: board::Board,
+    i2c: I2cDriver<'static>,
+    mut buttons: Option<input::Buttons>,
+    mic: Option<Arc<Mutex<mic::Levels>>>,
+    voice: voice::Voice,
+    shared: Arc<Shared>,
+) {
+    // IMU, touch, PMIC, amplifier, codec and clock chip share the bus; all live on this thread
+    let mut bus = input::Bus(Rc::new(RefCell::new(i2c)));
+    let mut imu = match imu::ImuReader::new(bus.clone()) {
+        Ok(i) => Some(i),
+        Err(e) => {
+            warn!("IMU unavailable, the eyes won't follow tilt: {e}");
+            None
+        }
+    };
+    let mut battery = board::Battery::new(bus.clone());
+    let mut status_at: Option<Instant> = None;
+    let mut touch = input::Touch::new(bus.clone());
+    let mut amp = false;
+    let mut volume = None;
+    let mut hud_on = false;
+    let mut hud = HudStats::new();
+    let mut gesture = Gesture::new();
+    let mut taps = 0u32;
+    let mut wifi_ui = WifiUi::new();
+    let mut screen = Screen::Face;
+    let mut wifi_from_menu = false;
+    let mut menu = Menu::new();
+    let mut ui_raster = Raster::new();
+    let mut led = false;
+    let mut motor = false;
+    let mut level = None;
+    let mut level_at: Option<Instant> = None;
+    let mut ring: Option<Ring> = None;
+    let chime = chime();
+    let mut list = ListUi::new();
+    let booted = Instant::now();
+    let mut asleep = false;
+    let mut frame = Frame::new(display::W, display::H); // ~650 KB, lands in PSRAM
+    let mut face = Face::new(shared.face_config());
+    let mut version = shared.face_version();
+    let mut last = Instant::now();
+    let mut stats = (0u32, Duration::ZERO, Instant::now());
+    let mut parts = [Duration::ZERO; 3];
+
+    loop {
+        let start = Instant::now();
+        let dt = (start - last).as_secs_f32();
+        last = start;
+
+        let v = shared.face_version();
+        if v != version {
+            version = v;
+            face.set_config(shared.face_config());
+        }
+        for c in shared.take_cmds() {
+            apply(&mut face, c);
+        }
+
+        if volume != Some(face.cfg.volume) {
+            volume = Some(face.cfg.volume);
+            if let Err(e) = mic::set_volume(&mut bus, face.cfg.volume) {
+                warn!("{e}");
+            }
+        }
+        if amp != voice.speaker.playing() {
+            amp = !amp;
+            if let Err(e) = board.set_amp(&mut bus, amp) {
+                warn!("{e}");
+            }
+        }
+        face.set_voice(if ring.is_some() && !voice.busy() { None } else { voice.speaker.mouth() });
+
+        if level_at.map_or(true, |t| t.elapsed() >= STATUS_PERIOD) {
+            level_at = Some(Instant::now());
+            level = battery.percent();
+        }
+        let led_on = level.is_some_and(|p| p < LOW_BATTERY) && booted.elapsed().as_millis() % BLINK_EVERY < BLINK_MS;
+        if led != led_on {
+            led = led_on;
+            if let Err(e) = board.set_led(&mut bus, led) {
+                warn!("{e}");
+            }
+        }
+
+        let now = rtc::now();
+        let zone = {
+            let mut s = shared.settings.lock().unwrap();
+            let zone = s.zone;
+            if let Some(t) = now {
+                if ring.is_none() {
+                    if let Some(due) = s.planner.due(t, zone.unwrap_or(0)) {
+                        info!("ringing: {}", due.title);
+                        shared.net_cmd(NetCmd::SavePlanner);
+                        ring = Some(Ring { due, since: Instant::now(), chimes: 0, woke: asleep });
+                    }
+                }
+                face.set_timer(s.planner.next_timer(t));
+            }
+            zone
+        };
+
+        let mut bev = buttons.as_mut().map(|b| b.poll()).unwrap_or(BtnEv::None);
+        if asleep {
+            if bev == BtnEv::None && ring.is_none() {
+                std::thread::sleep(FRAME_TIME);
+                continue;
+            }
+            asleep = false;
+            if let Err(e) = display.wake() {
+                error!("display wake: {e}");
+            }
+            face.invalidate();
+            if let Some(i) = imu.as_mut() {
+                i.gaze.facing_user();
+            }
+            // this press only wakes the screen
+            continue;
+        }
+
+        let angles = imu.as_mut().map(|i| i.read(dt, face.cfg.level)).unwrap_or_default();
+
+        if status_at.map_or(true, |t| t.elapsed() >= STATUS_PERIOD) {
+            status_at = Some(Instant::now());
+            let (online, connecting) = {
+                let n = shared.net.lock().unwrap();
+                (n.sta_ip.is_some(), n.connecting)
+            };
+            let rssi = if online { net::sta_rssi() } else { None };
+            face.set_device_status(Some(DeviceStatus { battery: level, wifi_bars: rssi.map_or(0, bars), connecting }));
+            if screen == Screen::Menu {
+                menu.set_info(menu_info(&shared, &mut battery));
+            }
+            if shared.time_synced.swap(false, Ordering::AcqRel) {
+                match rtc::save(&mut bus) {
+                    Ok(()) => info!("clock chip set from the network"),
+                    Err(e) => warn!("{e}"),
+                }
+            }
+            face.set_clock(now.zip(zone).map(|(t, z)| minute_of_day(t, z)));
+        }
+
+        let tp = touch.poll();
+        let mut ev = gesture.feed(tp.down, tp.x as f32, tp.y as f32, dt);
+        if matches!(ev, Ev::Tap { .. }) {
+            taps += 1;
+        }
+        if tp.down || bev != BtnEv::None {
+            if let Some(i) = imu.as_mut() {
+                i.gaze.facing_user();
+            }
+        }
+        let mut buzz = false;
+        if let Some(r) = &mut ring {
+            let seen = bev != BtnEv::None || matches!(ev, Ev::Tap { .. } | Ev::HoldStart { .. });
+            let ms = r.since.elapsed().as_millis();
+            if seen || r.since.elapsed() >= RING_FOR {
+                if let Some(key) = r.due.key.filter(|_| seen) {
+                    shared.settings.lock().unwrap().planner.remove(key);
+                    shared.net_cmd(NetCmd::SavePlanner);
+                }
+                if !voice.busy() {
+                    voice.speaker.stop();
+                }
+                face.set_overlay(Overlay::None);
+                let sleep = r.woke && !seen;
+                ring = None;
+                // this press or tap only silences it
+                (bev, ev) = (BtnEv::None, Ev::None);
+                if sleep {
+                    asleep = true;
+                    if let Err(e) = display.sleep() {
+                        error!("display sleep: {e}");
+                    }
+                }
+            } else {
+                if screen != Screen::Face {
+                    screen = Screen::Face;
+                    face.invalidate();
+                }
+                // repeated so the chat's captions can't replace it
+                face.alert(r.due.title, &r.due.body);
+                buzz = ms % RING_EVERY < BUZZ_MS;
+                if ms / RING_EVERY >= r.chimes {
+                    r.chimes = ms / RING_EVERY + 1;
+                    if mic.is_some() && !voice.busy() {
+                        voice.speaker.begin();
+                        voice.speaker.push(&chime);
+                        voice.speaker.finish();
+                    }
+                }
+            }
+        }
+        if motor != buzz {
+            motor = buzz;
+            if let Err(e) = board.set_motor(&mut bus, motor) {
+                warn!("{e}");
+            }
+        }
+        if asleep {
+            continue;
+        }
+        if bev == BtnEv::BothHeld {
+            hud_on = !hud_on;
+            info!("debug HUD {}", if hud_on { "on" } else { "off" });
+            if !hud_on {
+                face.set_hud(Vec::new());
+            }
+        }
+        let levels = mic.as_ref().map(|m| *m.lock().unwrap());
+        if let Some(l) = levels {
+            face.set_audio_bands(Some(l.bands));
+        }
+
+        if screen == Screen::Face {
+            match bev {
+                BtnEv::ClickA | BtnEv::HoldA if voice.busy() => voice.cancel(),
+                BtnEv::ClickB if voice.busy() => voice.next(),
+                BtnEv::ClickB if mic.is_none() => face.notify("Can't listen", "The microphone didn't start", 2.0),
+                BtnEv::ClickB => match voice.ready() {
+                    Ok(()) => voice.begin(),
+                    Err(why) => face.notify("Can't chat yet", why, 2.5),
+                },
+                BtnEv::ClickA => {
+                    asleep = true;
+                    if let Err(e) = display.sleep() {
+                        error!("display sleep: {e}");
+                    }
+                    continue;
+                }
+                BtnEv::HoldA => {
+                    menu.set_info(menu_info(&shared, &mut battery));
+                    menu.open(hud_on, face.cfg.palette().bg);
+                    screen = Screen::Menu;
+                }
+                _ => {}
+            }
+        }
+        match screen {
+            Screen::Wifi => {
+                if let Some(list) = shared.scan.lock().unwrap().take() {
+                    wifi_ui.set_networks(list.into_iter().map(|(ssid, rssi, secure)| Net { ssid, rssi, secure }).collect());
+                }
+                if bev == BtnEv::HoldA {
+                    screen = Screen::Face;
+                    face.invalidate();
+                } else {
+                    let mut act = wifi_ui.on_event(ev);
+                    match bev {
+                        BtnEv::ClickA => act = wifi_ui.back(),
+                        BtnEv::ClickB => act = wifi_ui.confirm(),
+                        _ => {}
+                    }
+                    match act {
+                        Action::None => {}
+                        Action::Scan => shared.net_cmd(NetCmd::Scan),
+                        Action::Home if wifi_from_menu => {
+                            menu.refresh(hud_on, face.cfg.palette().bg);
+                            screen = Screen::Menu;
+                        }
+                        Action::Home => {
+                            screen = Screen::Face;
+                            face.invalidate();
+                        }
+                        Action::Join { ssid, pass } => match shared.set_wifi(&ssid, &pass) {
+                            Ok(()) => {
+                                info!("joining {ssid} from the device");
+                                shared.reconnect();
+                                screen = Screen::Face;
+                                face.invalidate();
+                            }
+                            Err(e) => warn!("can't save Wi-Fi: {e}"),
+                        },
+                    }
+                }
+            }
+            Screen::Menu => {
+                let item = menu.on_event(ev);
+                if bev == BtnEv::ClickA {
+                    screen = Screen::Face;
+                    face.invalidate();
+                }
+                match item {
+                    Some(MenuItem::Wifi) => {
+                        wifi_from_menu = true;
+                        screen = Screen::Wifi;
+                        {
+                            let s = shared.settings.lock().unwrap();
+                            wifi_ui.set_saved(&s.ssid, &s.pass);
+                        }
+                        if wifi_ui.open() == Action::Scan {
+                            shared.net_cmd(NetCmd::Scan);
+                        }
+                    }
+                    Some(MenuItem::Background) => {
+                        let hex = next_background(face.cfg.palette().bg);
+                        match shared.merge_face(serde_json::json!({ "cBg": hex })) {
+                            Ok(()) => menu.refresh(hud_on, Rgb::parse(hex, Rgb::BLACK)),
+                            Err(e) => warn!("can't save the background: {e}"),
+                        }
+                    }
+                    Some(MenuItem::Hud) => {
+                        hud_on = !hud_on;
+                        if !hud_on {
+                            face.set_hud(Vec::new());
+                        }
+                        menu.refresh(hud_on, face.cfg.palette().bg);
+                    }
+                    Some(MenuItem::Restart) => esp_idf_svc::hal::reset::restart(),
+                    None => {}
+                }
+            }
+            Screen::Timers | Screen::Notes => {
+                if let Some(key) = list.on_event(ev) {
+                    shared.settings.lock().unwrap().planner.remove(key);
+                    shared.net_cmd(NetCmd::SavePlanner);
+                }
+                if matches!(bev, BtnEv::ClickA | BtnEv::HoldA) {
+                    screen = Screen::Face;
+                    face.invalidate();
+                }
+            }
+            Screen::Face if matches!(ev, Ev::Tap { x, y } if face.timer_hit(x, y)) => {
+                list.open("Timers", ["No timers running.", ""], true);
+                screen = Screen::Timers;
+            }
+            // other touches are ignored so a stray one can't leave the screen mid-chat
+            Screen::Face if voice.busy() => {}
+            Screen::Face => match ev {
+                Ev::Tap { .. } if face.overlay() == Overlay::Alert => {
+                    // the setup prompt opens the network list until the face is online
+                    if shared.net.lock().unwrap().sta_ip.is_some() {
+                        face.set_overlay(Overlay::None);
+                    } else {
+                        wifi_from_menu = false;
+                        screen = Screen::Wifi;
+                        {
+                            let s = shared.settings.lock().unwrap();
+                            wifi_ui.set_saved(&s.ssid, &s.pass);
+                        }
+                        if wifi_ui.open() == Action::Scan {
+                            shared.net_cmd(NetCmd::Scan);
+                        }
+                    }
+                }
+                Ev::HoldStart { .. } => {
+                    list.open("Notes & reminders", ["Nothing here yet.", "Ask me to note something."], false);
+                    screen = Screen::Notes;
+                }
+                _ => {}
+            },
+        }
+        if hud_on && hud.due() {
+            let btn = buttons.as_ref().map(|b| b.state()).unwrap_or_default();
+            face.set_hud(hud.lines(&shared, &touch, btn, angles, taps, levels, face.listening()));
+        }
+
+        let t0 = Instant::now();
+        let rows = match screen {
+            Screen::Wifi => {
+                wifi_ui.update(dt);
+                wifi_ui.render(&mut frame, &mut ui_raster)
+            }
+            Screen::Menu => {
+                menu.update(dt);
+                menu.render(&mut frame, &mut ui_raster)
+            }
+            Screen::Timers | Screen::Notes => {
+                let rows = {
+                    let s = shared.settings.lock().unwrap();
+                    match screen {
+                        Screen::Timers => now.map_or(Vec::new(), |t| s.planner.timer_rows(t)),
+                        _ => s.planner.note_rows(now.unwrap_or(0) + zone.unwrap_or(0) as i64),
+                    }
+                };
+                list.set_rows(rows);
+                list.update(dt);
+                list.render(&mut frame, &mut ui_raster)
+            }
+            Screen::Face => {
+                face.update(dt, angles);
+                face.render(&mut frame)
+            }
+        };
+        let t1 = t0;
+        let t2 = Instant::now();
+        if let Some(rows) = rows {
+            if let Err(e) = display.flush(&frame, rows) {
+                error!("display: {e}");
+            }
+        }
+        let t3 = Instant::now();
+        parts[0] += t1 - t0;
+        parts[1] += t2 - t1;
+        parts[2] += t3 - t2;
+        hud.frame(t2 - t1, t3 - t2);
+        // panel starts dark; brightness follows the config once the first frame is on screen
+        let _ = display.set_brightness((face.cfg.brightness * 255.0) as u8);
+
+        // frame pacing; always yield at least one tick
+        let el = start.elapsed();
+        stats.0 += 1;
+        stats.1 += el;
+        if stats.2.elapsed() > Duration::from_secs(10) {
+            let ms = |d: Duration| d.as_secs_f32() * 1000.0 / stats.0 as f32;
+            info!(
+                "render: {:.1} ms/frame avg (update {:.1}, draw {:.1}, flush {:.1}); mic {}",
+                ms(stats.1),
+                ms(parts[0]),
+                ms(parts[1]),
+                ms(parts[2]),
+                mic.as_ref().map(|m| format!("{:.1} dBFS", m.lock().unwrap().db)).unwrap_or_else(|| "off".into())
+            );
+            stats = (0, Duration::ZERO, Instant::now());
+            parts = [Duration::ZERO; 3];
+        }
+        if el < FRAME_TIME {
+            std::thread::sleep(FRAME_TIME - el);
+        } else {
+            FreeRtos::delay_ms(1);
+        }
+    }
+}

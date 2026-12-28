@@ -1,0 +1,32 @@
+[package]
+name = "lensed-face-fw"
+version = "0.1.0"
+edition = "2021"
+description = "Lensed robot face firmware for the M5Stack StopWatch (ESP32-S3, 1.75\" 466x466 CO5300 AMOLED)"
+license = "MIT"
+rust-version = "1.82"
+
+[[bin]]
+name = "lensed-face-fw"
+harness = false # no test harness on the device
+
+[profile.release]
+opt-level = 3   # the renderer is float-heavy; size is not a concern with 16 MB flash
+debug = true    # symbols stay on the host, they are not flashed
+
+[profile.dev]
+opt-level = 2   # an unoptimised renderer is too slow to be useful even while developing
+debug = true
+
+[dependencies]
+face-core = { path = "../face-core" }
+esp-idf-svc = "0.54"
+embedded-hal = "1"
+bmi2 = "0.1.2"
+log = "0.4"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+embuild = "0.33"

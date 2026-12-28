@@ -1,0 +1,147 @@
+//! State shared between the render thread, the network thread and HTTP handlers.
+
+use crate::store::{Settings, Store};
+use anyhow::Result;
+use face_core::FaceConfig;
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Mutex;
+
+/// Things the web page (or the network thread) asks the face to do.
+#[derive(Debug, Clone)]
+pub enum Cmd {
+    Expr(String),
+    Overlay(String),
+    Listen(bool),
+    Speak(String),
+    StopSpeaking,
+    Loading(String),
+    /// Live transcript under the face; empty hides it.
+    Caption(String),
+    /// Spinner with what the assistant is doing, which may be empty; `None` hides it.
+    Working(Option<String>),
+    /// title, body, auto-dismiss seconds (None = stays until replaced)
+    Alert(String, String, Option<f32>),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum NetCmd {
+    Reconnect,
+    Scan,
+    /// Write the memories to flash, for threads whose stack is in PSRAM and can't.
+    SaveMemories,
+    /// The same for the notes, timers and reminders.
+    SavePlanner,
+    /// The same for the time zone.
+    SaveZone,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NetStatus {
+    pub ap_ssid: String,
+    pub ap_ip: String,
+    pub ap_on: bool,
+    pub sta_ssid: String,
+    pub sta_ip: Option<String>,
+    pub connecting: bool,
+    pub error: Option<String>,
+}
+
+pub struct Shared {
+    pub store: Store,
+    face: Mutex<serde_json::Value>,
+    face_ver: AtomicU32,
+    cmds: Mutex<Vec<Cmd>>,
+    pub net: Mutex<NetStatus>,
+    pub settings: Mutex<Settings>,
+    pub net_tx: Mutex<Option<Sender<NetCmd>>>,
+    /// Latest scan requested from the device's own Wi-Fi screen: (ssid, rssi, secure).
+    pub scan: Mutex<Option<Vec<(String, i8, bool)>>>,
+    /// The network has just set the system time, so the clock chip needs it too.
+    pub time_synced: AtomicBool,
+}
+
+impl Shared {
+    pub fn new(store: Store, settings: Settings) -> Self {
+        let face = if settings.face.is_object() { settings.face.clone() } else { serde_json::json!({}) };
+        Self {
+            store,
+            face: Mutex::new(face),
+            face_ver: AtomicU32::new(1),
+            cmds: Mutex::new(Vec::new()),
+            net: Mutex::new(NetStatus::default()),
+            settings: Mutex::new(settings),
+            net_tx: Mutex::new(None),
+            scan: Mutex::new(None),
+            time_synced: AtomicBool::new(false),
+        }
+    }
+
+    pub fn face_json(&self) -> serde_json::Value {
+        self.face.lock().unwrap().clone()
+    }
+
+    pub fn face_config(&self) -> FaceConfig {
+        serde_json::from_value(self.face_json()).unwrap_or_default()
+    }
+
+    pub fn face_version(&self) -> u32 {
+        self.face_ver.load(Ordering::Acquire)
+    }
+
+    /// Merge `patch` (an object of web-page keys) into the stored config, persist it, and bump the
+    /// version so the render thread picks it up. Keys the page doesn't send are kept.
+    pub fn merge_face(&self, patch: serde_json::Value) -> Result<()> {
+        let obj = patch.as_object().ok_or_else(|| anyhow::anyhow!("config must be a JSON object"))?;
+        // reject anything that can't be parsed into a FaceConfig
+        let mut merged = self.face_json();
+        if let Some(m) = merged.as_object_mut() {
+            for (k, v) in obj {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        let _: FaceConfig = serde_json::from_value(merged.clone())?;
+        self.store.save_face(&merged)?;
+        *self.face.lock().unwrap() = merged;
+        self.face_ver.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+
+    pub fn push(&self, c: Cmd) {
+        self.cmds.lock().unwrap().push(c);
+    }
+
+    pub fn take_cmds(&self) -> Vec<Cmd> {
+        std::mem::take(&mut *self.cmds.lock().unwrap())
+    }
+
+    pub fn reconnect(&self) {
+        self.net_cmd(NetCmd::Reconnect);
+    }
+
+    pub fn net_cmd(&self, c: NetCmd) {
+        if let Some(tx) = self.net_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(c);
+        }
+    }
+
+    /// Save Wi-Fi credentials; call [`Shared::reconnect`] to join. A blank password for the saved
+    /// network keeps the saved one.
+    pub fn set_wifi(&self, ssid: &str, pass: &str) -> Result<()> {
+        if ssid.is_empty() || ssid.len() > 32 || pass.len() > 64 {
+            anyhow::bail!("SSID must be 1-32 characters and the password at most 64");
+        }
+        let pass = {
+            let st = self.settings.lock().unwrap();
+            if pass.is_empty() && st.ssid == ssid { st.pass.clone() } else { pass.to_string() }
+        };
+        self.store.save_wifi(ssid, &pass)?;
+        {
+            let mut st = self.settings.lock().unwrap();
+            st.ssid = ssid.to_string();
+            st.pass = pass;
+        }
+        Ok(())
+    }
+}

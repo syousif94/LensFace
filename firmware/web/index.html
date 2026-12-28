@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lensed Face Setup</title>
+<style>
+/* VOICE: a bench instrument: calm, precise, the device is the hero.
+   IDEA: the round AMOLED sitting on a dark bench, tilting under your hand.
+   PICTURE: the live face itself, large, in a 3D-tilting bezel.
+   COLOUR and TYPE: near-black bench, white face, one cyan accent; Space Grotesk + Inter.
+   LAYOUT: device left/top, controls in a calm column beside or below. */
+:root{color-scheme:light dark;--bg:light-dark(#e9ecef,#0c0e11);--panel:light-dark(#ffffff,#15181d);--ink:light-dark(#111418,#e8ebef);--mute:light-dark(#5b6470,#8a94a0);--line:light-dark(#d5dae0,#262b33);--acc:#14b8d4}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1{font:600 clamp(24px,3vw,34px)/1.05 "Space Grotesk",sans-serif;margin:0 0 4px;text-wrap:balance}
+h2{font:600 15px/1.2 "Space Grotesk",sans-serif;margin:0 0 10px}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(18px,3vw,40px) max(4vw,14px);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.stage{position:sticky;top:16px;display:flex;flex-direction:column;align-items:center;gap:12px}
+@media(max-width:860px){.stage{position:static}}
+.bench{width:100%;aspect-ratio:1/1;max-width:560px;display:grid;place-items:center;border-radius:20px;background:radial-gradient(circle at 50% 45%,light-dark(#f6f7f9,#1a1e24),light-dark(#d9dde2,#08090b) 75%);perspective:900px;touch-action:none;cursor:grab;user-select:none}
+.bench:active{cursor:grabbing}
+.device{width:var(--dev,72%);aspect-ratio:1/1;border-radius:50%;padding:5.5%;background:linear-gradient(145deg,#3a3f47,#0d0f12 60%,#262a30);box-shadow:0 30px 60px -20px rgba(0,0,0,.6),inset 0 1px 1px rgba(255,255,255,.25);transform-style:preserve-3d;will-change:transform}
+.device canvas{width:100%;height:100%;border-radius:50%;display:block;background:#000;box-shadow:0 0 0 2px #000}
+.device.pix canvas{image-rendering:pixelated}
+.cap{color:var(--mute);font-size:13px;text-align:center}
+.panel{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.6em;align-items:center;gap:10px;min-height:34px}
+.row label{font-size:13.5px;color:var(--mute)}
+.row output{font-variant-numeric:tabular-nums;text-align:right;font-size:13px;white-space:nowrap}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.checks{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px}
+.checks label{display:flex;gap:6px;align-items:center;font-size:13.5px;min-height:32px;cursor:pointer}
+input[type=checkbox]{accent-color:var(--acc);width:17px;height:17px}
+button,select{font:500 14px Inter,sans-serif;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:light-dark(#f2f4f6,#1d2128);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#041318}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.vis{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;margin-top:10px}
+.vis button{padding:0 6px;font-size:12.5px}
+.vis button.on{border-color:var(--acc);color:var(--acc)}
+textarea{width:100%;font:16px/1.4 Inter,sans-serif;border-radius:10px;border:1px solid var(--line);background:light-dark(#fafbfc,#0f1216);color:var(--ink);padding:10px;resize:vertical;min-height:70px}
+.now{font:600 13px "Space Grotesk",sans-serif;color:var(--acc);min-height:20px;margin-top:8px}
+pre{overflow-x:auto;background:light-dark(#f4f6f8,#0f1216);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;max-height:260px;margin:10px 0 0}
+details summary{cursor:pointer;font:600 15px "Space Grotesk",sans-serif}
+details p,details li{font-size:13.5px;color:var(--mute)}
+.note{font-size:12.5px;color:var(--mute);margin:6px 0 0}
+.colors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.colors label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+input[type=color]{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;padding:3px;background:transparent;cursor:pointer}
+input[type=color]:disabled{opacity:.45;cursor:default}
+.expr{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.fld{display:grid;gap:4px;margin-top:10px}.fld label{font-size:13px;color:var(--mute)}
+input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-height:40px;border-radius:10px;border:1px solid var(--line);background:light-dark(#fafbfc,#0f1216);color:var(--ink);padding:0 10px}
+.expr button.on{background:var(--acc);border-color:var(--acc);color:#041318}
+.status{font-size:13px;color:var(--acc);min-height:18px;margin-top:8px}
+.status.err{color:#e5484d}
+.fld select{width:100%}
+.devline{font-size:14px;margin-bottom:6px}
+@media(prefers-reduced-motion:reduce){.device{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage">
+    <div class="bench" id="bench" aria-label="Drag to tilt the device">
+      <div class="device" id="device"><canvas id="scr" width="466" height="466"></canvas></div>
+    </div>
+    <div class="cap" id="cap">466 × 466 round AMOLED · drag the device to tilt it</div>
+  </div>
+
+  <div class="panel">
+    <div>
+      <h1>Lensed face setup</h1>
+      <div class="note">Changes show on the face as you make them and are saved on the device. The preview on this page uses the same settings.</div>
+    </div>
+
+    <div class="card">
+      <h2>Device</h2>
+      <div class="devline" id="devStatus">Looking for the face...</div>
+      <div class="row"><label for="brightness">Brightness</label><input type="range" id="brightness" min="0.05" max="1" step="0.01" value="0.8"><output data-for="brightness"></output></div>
+      <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="1" step="0.01" value="0.8"><output data-for="volume"></output></div>
+      <div class="checks">
+        <label><input type="checkbox" id="apAlways" checked> Keep setup hotspot on</label>
+      </div>
+      <div class="btns"><button id="reboot">Restart</button></div>
+      <p class="note">With an OpenRouter key saved and Wi-Fi connected, press the right button and talk; the face shows your words as you speak. Press it again to send them. It answers out loud, then listens for the next question until you press the left button. Left button: end a chat, sleep or wake the screen, or hold it for the menu.</p>
+    </div>
+
+    <div class="card">
+      <h2>Wi-Fi</h2>
+      <div class="btns" style="margin-top:0"><button id="scan">Scan</button><select id="nets" aria-label="Networks found"><option value="">Networks found</option></select></div>
+      <div class="fld"><label for="ssid">Network name</label><input type="text" id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="fld"><label for="wpass">Password</label><input type="password" id="wpass" autocomplete="off"></div>
+      <div class="btns"><button class="pri" id="wsave">Save &amp; connect</button><button id="wforget">Forget network</button></div>
+      <div class="status" id="wstat" role="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>OpenRouter</h2>
+      <div class="fld"><label for="orkey">API key</label><input type="password" id="orkey" placeholder="sk-or-v1-..." autocomplete="off"></div>
+      <div class="btns"><button class="pri" id="orsave">Save &amp; check key</button><button id="orclear">Remove key</button></div>
+      <div class="status" id="orstat" role="status"></div>
+      <div class="fld"><label for="mChat">Chat model</label><select id="mChat"></select></div>
+      <div class="fld"><label for="mFilter">Filter chat models</label><input type="text" id="mFilter" placeholder="e.g. claude, llama, :free" autocomplete="off"></div>
+      <div class="fld"><label for="mStt">Speech to text</label><select id="mStt"></select></div>
+      <div class="fld"><label for="mTts">Text to speech</label><select id="mTts"></select></div>
+      <div class="fld"><label for="mVoice">Voice</label><select id="mVoice"><option value="">Default</option></select></div>
+      <div class="btns"><button id="mLoad">Load models</button><button class="pri" id="mSave">Save models</button></div>
+      <div class="status" id="mstat" role="status"></div>
+      <p class="note">The face fetches the model lists itself, so it needs to be on your Wi-Fi first. Anything left unset uses Whisper Large v3 Turbo to listen, Claude Haiku 5.5 to answer and Kokoro 82M to speak. The live transcript sends your speech several times as it grows, so transcription is billed for more than you said.</p>
+    </div>
+
+    <div class="card">
+      <h2>Speech</h2>
+      <textarea id="txt">Hello! I'm a tiny robot with a lensed face. Pop, bubble, maybe?</textarea>
+      <div class="btns">
+        <button class="pri" id="speak">Speak</button>
+        <button id="stop">Stop</button>
+        <label class="checks" style="margin:0"><label><input type="checkbox" id="voice" checked> Voice audio</label></label>
+      </div>
+      <div class="row"><label for="rate">Rate</label><input type="range" id="rate" min="0.5" max="1.8" step="0.05" value="1"><output data-for="rate"></output></div>
+      <div class="now" id="now">REST</div>
+      <div class="vis" id="vis"></div>
+      <p class="note">Tap a mouth shape to hold it. The text is mapped to visemes with simple spelling rules and re-synced at each spoken word.</p>
+    </div>
+
+    <div class="card">
+      <h2>Expressions</h2>
+      <div class="expr" id="expr">
+        <button data-e="neutral" class="on">Neutral</button>
+        <button data-e="happy">Happy</button>
+        <button data-e="thinking">Thinking</button>
+        <button data-e="tired">Tired</button>
+        <button data-e="bored">Bored</button>
+      </div>
+      <p class="note">Each one loops until you pick another. Speech still drives the mouth while an expression is on; the eyelids and gaze keep the mood.</p>
+    </div>
+
+    <div class="card">
+      <h2>Listening</h2>
+      <div class="btns" style="margin-top:0">
+        <button class="pri" id="listen">Start listening</button>
+        <select id="lstyle" aria-label="Waveform style"><option value="bars">Bars</option><option value="wave">Wave</option></select>
+      </div>
+      <div class="row" style="margin-top:6px"><label for="lbars">Bars per eye</label><input type="range" id="lbars" min="3" max="11" step="2" value="9"><output data-for="lbars"></output></div>
+      <div class="row"><label for="lsens">Sensitivity</label><input type="range" id="lsens" min="0.2" max="2.5" step="0.05" value="2"><output data-for="lsens"></output></div>
+      <div class="row"><label for="lheight">Max height</label><input type="range" id="lheight" min="0.4" max="1.8" step="0.05" value="1.1"><output data-for="lheight"></output></div>
+      <div class="row"><label for="lglow">Glow</label><input type="range" id="lglow" min="0" max="1" step="0.01" value="0.75"><output data-for="lglow"></output></div>
+      <div class="colors" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <label>Glow colour<input type="color" id="cGlow" value="#1f6bff"></label>
+        <label>Glow accent<input type="color" id="cGlow2" value="#4fd8ff"></label>
+      </div>
+      <div class="checks"><label><input type="checkbox" id="lsim" checked> Simulated voice</label></div>
+      <div class="btns">
+        <button id="aload">Load audio file…</button>
+        <button id="aplay" disabled>Play file</button>
+        <input type="file" id="afile" accept="audio/*" hidden>
+      </div>
+      <p class="note" id="anote">Each eye collapses like a blink and opens as a waveform in the eye colour, following the IMU like the eyes do. The page can't use the microphone, so drive it with the simulated voice or play an audio file.</p>
+    </div>
+
+    <div class="card">
+      <h2>Eye details</h2>
+      <div class="checks" style="margin-top:0">
+        <label><input type="checkbox" id="iris"> Iris</label>
+        <label><input type="checkbox" id="cutout" checked> Disc cut-out</label>
+      </div>
+      <div class="row"><label for="irs">Iris width</label><input type="range" id="irs" min="0.2" max="1" step="0.01" value="1"><output data-for="irs"></output></div>
+      <div class="row"><label for="ira">Iris wide/tall</label><input type="range" id="ira" min="1" max="2.5" step="0.01" value="1"><output data-for="ira"></output></div>
+      <div class="row"><label for="irr">Iris rest low</label><input type="range" id="irr" min="0" max="0.95" step="0.01" value="0.52"><output data-for="irr"></output></div>
+      <div class="row"><label for="irt">Iris travel</label><input type="range" id="irt" min="0" max="2" step="0.01" value="0.8"><output data-for="irt"></output></div>
+      <div class="row"><label for="cus">Cut-out size</label><input type="range" id="cus" min="0.1" max="0.9" step="0.01" value="0.72"><output data-for="cus"></output></div>
+      <div class="row"><label for="cud">Cut-out position</label><input type="range" id="cud" min="0" max="1.3" step="0.01" value="0.27"><output data-for="cud"></output></div>
+      <div class="row"><label for="cut">Cut-out travel</label><input type="range" id="cut" min="0" max="2.5" step="0.01" value="1.82"><output data-for="cut"></output></div>
+      <div class="colors" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <label>Iris<input type="color" id="cIris" value="#563d00"></label>
+        <label>Cut-out corner<select id="cuc"><option value="tr">Top right</option><option value="tl" selected>Top left</option><option value="to">Top outer</option><option value="ti">Top inner</option></select></label>
+      </div>
+      <p class="note">The iris is a wide oval resting at the bottom of the eye; the cut-out is a disc centred on the eye's edge at a top corner, biting a notch through to the background. Both slide with the IMU on their own springs.</p>
+    </div>
+
+    <div class="card">
+      <h2>Overlays</h2>
+      <div class="expr" id="ovm">
+        <button data-o="none" class="on">Face only</button>
+        <button data-o="loading">Loading ↑</button>
+        <button data-o="alert">Alert ↓</button>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="ovSpin" checked> Spinner</label>
+        <label><input type="checkbox" id="ovText" checked> Loading text</label>
+        <label><input type="checkbox" id="adis"> Auto-dismiss alert after 4 s</label>
+      </div>
+      <div class="fld"><label for="ldTxt">Loading text</label><input type="text" id="ldTxt" value="Connecting…"></div>
+      <div class="fld"><label for="alTitle">Alert title</label><input type="text" id="alTitle" value="Battery low"></div>
+      <div class="fld"><label for="alBody">Alert text</label><input type="text" id="alBody" value="12% left, plug me in"></div>
+      <div class="row" style="margin-top:6px"><label for="slide">Slide distance</label><input type="range" id="slide" min="0.15" max="0.6" step="0.01" value="0.32"><output data-for="slide"></output></div>
+      <div class="row"><label for="oscale">Face scale</label><input type="range" id="oscale" min="0.5" max="1" step="0.01" value="0.78"><output data-for="oscale"></output></div>
+      <div class="colors">
+        <label>Alert icon<input type="color" id="cAlert" value="#ff9f0a"></label>
+      </div>
+      <p class="note">Loading slides the face up and the dog watches the spinner. Alert slides it down and the eyes perk up at the banner. UI is drawn flat, on top of the lens.</p>
+    </div>
+
+    <div class="card">
+      <h2>IMU</h2>
+      <div class="row"><label for="pitch">Pitch</label><input type="range" id="pitch" min="-60" max="60" step="1" value="0"><output data-for="pitch"></output></div>
+      <div class="row"><label for="yaw">Yaw</label><input type="range" id="yaw" min="-60" max="60" step="1" value="0"><output data-for="yaw"></output></div>
+      <div class="row"><label for="roll">Roll</label><input type="range" id="roll" min="-90" max="90" step="1" value="0"><output data-for="roll"></output></div>
+      <div class="row"><label for="gain">Gaze gain</label><input type="range" id="gain" min="0" max="1" step="0.01" value="0.5"><output data-for="gain"></output></div>
+      <div class="row"><label for="mpar">Mouth parallax</label><input type="range" id="mpar" min="0" max="1" step="0.01" value="0.55"><output data-for="mpar"></output></div>
+      <div class="checks">
+        <label><input type="checkbox" id="level" checked> Keep face level (roll)</label>
+        <label><input type="checkbox" id="springback" checked> Spring back on release</label>
+        <label><input type="checkbox" id="wobble"> Wobble demo</label>
+        <label><input type="checkbox" id="show3d" checked> Show device tilt</label>
+        <label><input type="checkbox" id="idle" checked> Idle glances</label>
+        <label><input type="checkbox" id="blink" checked> Blink</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Lens</h2>
+      <div class="row"><label for="k">Dome strength</label><input type="range" id="k" min="0" max="4" step="0.05" value="2.2"><output data-for="k"></output></div>
+      <div class="row"><label for="ca">Colour fringe</label><input type="range" id="ca" min="0" max="0.05" step="0.001" value="0.012"><output data-for="ca"></output></div>
+      <div class="row"><label for="vig">Edge falloff</label><input type="range" id="vig" min="0" max="1" step="0.01" value="0.55"><output data-for="vig"></output></div>
+      <div class="row"><label for="glare">Glare</label><input type="range" id="glare" min="0" max="0.3" step="0.005" value="0.09"><output data-for="glare"></output></div>
+      <div class="checks">
+        <label><input type="checkbox" id="grid"> Show lens grid</label>
+        <label><input type="checkbox" id="outline"> Outline mouth</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Face &amp; display</h2>
+      <div class="row"><label for="er">Eye size</label><input type="range" id="er" min="0.06" max="0.24" step="0.005" value="0.24"><output data-for="er"></output></div>
+      <div class="row"><label for="ew">Eye width</label><input type="range" id="ew" min="0.5" max="1.6" step="0.01" value="1.15"><output data-for="ew"></output></div>
+      <div class="row"><label for="ex">Eye spacing</label><input type="range" id="ex" min="0.12" max="0.45" step="0.005" value="0.335"><output data-for="ex"></output></div>
+      <div class="row"><label for="ey">Eye height</label><input type="range" id="ey" min="-0.4" max="0.1" step="0.005" value="-0.07"><output data-for="ey"></output></div>
+      <div class="row"><label for="lt">Top lid</label><input type="range" id="lt" min="0" max="0.8" step="0.01" value="0.26"><output data-for="lt"></output></div>
+      <div class="row"><label for="lb">Bottom lid</label><input type="range" id="lb" min="0" max="0.8" step="0.01" value="0"><output data-for="lb"></output></div>
+      <div class="row"><label for="lti">Lid tilt</label><input type="range" id="lti" min="-0.6" max="0.6" step="0.01" value="0"><output data-for="lti"></output></div>
+      <div class="row"><label for="my">Mouth height</label><input type="range" id="my" min="0.1" max="0.5" step="0.005" value="0.345"><output data-for="my"></output></div>
+      <div class="row"><label for="ms">Mouth size</label><input type="range" id="ms" min="0.5" max="1.8" step="0.01" value="0.87"><output data-for="ms"></output></div>
+      <div class="colors">
+        <label>Background<input type="color" id="cBg" value="#000000"></label>
+        <label>Eyes<input type="color" id="cEye" value="#ffffff"></label>
+        <label>Mouth<input type="color" id="cMouth" value="#ffffff" disabled></label>
+      </div>
+      <div class="checks"><label><input type="checkbox" id="mlink" checked> Mouth matches eyes</label></div>
+      <div class="btns">
+        <select id="res" aria-label="Resolution"><option value="466">466 × 466</option><option value="410">410 × 410</option><option value="360">360 × 360</option><option value="240">240 × 240</option></select>
+        <select id="size" aria-label="Preview size"><option value="fit">Fit</option><option value="real">≈ Real size (1.5″)</option><option value="pix">Pixel zoom</option></select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Config file</h2>
+      <p class="note" style="margin:0">Download the face settings to keep a copy or move them to another face.</p>
+      <div class="btns">
+        <button id="dlCfg">Download config</button>
+        <button id="loadCfg">Load config…</button>
+        <button id="copyCfg">Copy JSON</button>
+        <button id="reset">Reset defaults</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+      <div class="status" id="status" role="status"></div>
+      <pre id="code" hidden></pre>
+    </div>
+
+  </div>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cv = $('scr'); let ctx = cv.getContext('2d');
+const off = document.createElement('canvas'); off.width = off.height = 466; const octx = off.getContext('2d');
+const hexRgb = h => { const n = parseInt(h.slice(1),16); return [n>>16&255, n>>8&255, n&255]; };
+const P = {};
+const ids = ['pitch','yaw','roll','gain','mpar','k','ca','vig','glare','er','ex','ey','my','ms','rate','slide','oscale','irs','ira','irr','irt','cus','cud','cut','ew','lt','lb','lti','lbars','lsens','lheight','lglow','brightness','volume'];
+const fmt = v => (Math.abs(v) >= 10 ? Math.round(v) : (+v).toFixed(Math.abs(v) < 0.1 && v != 0 ? 3 : 2));
+function readAll(){ for (const id of ids){ P[id] = parseFloat($(id).value); const o=document.querySelector(`output[data-for="${id}"]`); if(o) o.textContent = ['pitch','yaw','roll'].includes(id) ? Math.round(P[id])+'°' : fmt(P[id]); } }
+ids.forEach(id => $(id).addEventListener('input', readAll)); readAll();
+const on = id => $(id).checked;
+
+// ---- Visemes: width, open (lower), up (upper), smile, thickness. Face units (screen radius = 1).
+const VIS = {
+  REST:{w:.15,open:0,up:0,smile:.025,th:.03},
+  AI:  {w:.19,open:.15,up:.035,smile:0,th:.03},
+  E:   {w:.22,open:.07,up:.02,smile:.03,th:.03},
+  O:   {w:.11,open:.12,up:.06,smile:0,th:.03},
+  U:   {w:.07,open:.05,up:.045,smile:0,th:.03},
+  MBP: {w:.16,open:0,up:0,smile:0,th:.02},
+  FV:  {w:.18,open:.025,up:0,smile:.01,th:.03},
+  L:   {w:.17,open:.09,up:.03,smile:0,th:.03},
+  SH:  {w:.12,open:.06,up:.04,smile:0,th:.03},
+  CDG: {w:.19,open:.045,up:.02,smile:.01,th:.03}
+};
+const KEYS = Object.keys(VIS);
+$('vis').innerHTML = KEYS.map(k=>`<button data-v="${k}">${k}</button>`).join('');
+let held = null;
+$('vis').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; held = held===b.dataset.v ? null : b.dataset.v; stopSpeech(); markVis(); });
+function markVis(){ for (const b of $('vis').children) b.classList.toggle('on', b.dataset.v===held); }
+
+// ---- Expressions (dog-style). Lids: 0 open .. 1 shut. curvT sags the top lid in the middle (soft, sleepy),
+// curvB lifts the bottom lid into a ^ ^ crescent. tilt > 0 droops the OUTER corners (puppy eyes, never angry).
+// head = head tilt in radians. t = seconds since triggered.
+const pulse = (t,period,start,len) => { const p=((t%period)/period - start)/len; return p>0&&p<1 ? Math.sin(p*Math.PI) : 0; };
+const DOGM = {w:.14,open:0,up:0,smile:.02,th:.03,x:0,wv:0};
+const B = {topL:0,topR:0,botL:0,botR:0,tilt:0,curvT:0,curvB:0,gx:0,gy:0,size:1,head:0,bob:0,blink:.16,mouth:DOGM};
+const EXPR = {
+  neutral: t => ({...B}),
+  // happy: big open eyes with soft smiling lower lids, little hops and a head wiggle, wide open grin
+  happy: t => ({...B, botL:.2,botR:.2,curvB:.45,size:1.08,gy:-.03,head:.07*Math.sin(t*3.2),
+    bob:-.035*Math.abs(Math.sin(t*4.4)),
+    mouth:{w:.17,open:.1+.015*Math.abs(Math.sin(t*4.4)),up:0,smile:.065,th:.03,x:0,wv:0}}),
+  thinking: t => ({...B, head:.24*Math.tanh(3*Math.sin(t*0.7)), size:1.07, gx:.05*Math.sin(t*0.7), gy:-.1,
+    mouth:{...DOGM, w:.07, smile:0, x:.05}}),
+  tired: t => { const y = pulse(t,7,.5,.32);   // yawn every 7 s
+    const heavy = .48 + .08*Math.sin(t*0.9);
+    return {...B, topL:Math.min(.92,heavy+.4*y), topR:Math.min(.92,heavy+.03+.4*y), curvT:.35, tilt:.25, gy:.07,
+      head:.06*Math.sin(t*0.5), blink:.45,
+      mouth:{w:.12-.03*y,open:.22*y,up:.07*y,smile:.005,th:.03,x:0,wv:0}}; },
+  bored: t => { const s = pulse(t,6,.72,.16);  // sigh: eyes close a bit, cheeks puff
+    return {...B, topL:.38+.25*s, topR:.38+.25*s, curvT:.3, tilt:.18, gx:.18*Math.sin(t*0.4), gy:.08, head:-.08, blink:.3,
+      mouth:{...DOGM, w:.12-.05*s, open:.03*s, up:.02*s, smile:.005}}; }
+};
+let expr = 'neutral', exprT = 0;
+const lids = {topL:0,topR:0,botL:0,botR:0,tilt:0,curvT:0,curvB:0,gx:0,gy:0,size:1,head:0,bob:0};
+function setExpr(n){ if(!EXPR[n]) return; expr=n; exprT=0; for (const b of $('expr').children) b.classList.toggle('on', b.dataset.e===n); scheduleSave(); }
+$('expr').addEventListener('click', e => { const b=e.target.closest('button'); if(b) setExpr(b.dataset.e); });
+
+// ---- Text to visemes
+const DI = {th:'L',sh:'SH',ch:'SH',oo:'U',ee:'E',ea:'E',ou:'O',ow:'O',ph:'FV',ng:'CDG',qu:'U',ck:'CDG',ai:'AI',ay:'AI',oa:'O',wh:'U'};
+const SG = {a:'AI',i:'AI',e:'E',o:'O',u:'U',y:'E',b:'MBP',m:'MBP',p:'MBP',f:'FV',v:'FV',l:'L',w:'U',r:'SH',j:'SH'};
+const VOW = new Set(['AI','E','O','U']);
+function textToVis(text){
+  const s = text.toLowerCase(), out = [];
+  for (let i=0;i<s.length;){
+    const ch = s[i], two = s.substr(i,2); let v, len=1, d;
+    if (DI[two]) { v = DI[two]; len = 2; }
+    else if (/[a-z]/.test(ch)) {
+      // silent final e
+      if (ch==='e' && !/[a-z]/.test(s[i+1]||' ') && i>1 && /[a-z]/.test(s[i-1]) && !'aeiou'.includes(s[i-1]) && /[a-z]/.test(s[i-2])) { i++; continue; }
+      v = SG[ch] || 'CDG';
+    }
+    else if (/[.,!?;:]/.test(ch)) { v='REST'; d=260; }
+    else if (/\s/.test(ch)) { v='REST'; d=45; }
+    else { i++; continue; }
+    if (d==null) d = VOW.has(v)?125 : v==='MBP'?90 : v==='FV'?85 : 72;
+    const last = out[out.length-1];
+    if (last && last.v===v && !VOW.has(v)) last.d += d*0.4; else out.push({v,d,ci:i});
+    i += len;
+  }
+  out.push({v:'REST',d:200,ci:s.length});
+  let t=0; for (const it of out){ it.t=t; t+=it.d; } return out;
+}
+
+// ---- Speech playback
+let seq=null, st=0, playing=false, utt=null, startTimer=null;
+function stopSpeech(){ playing=false; seq=null; clearTimeout(startTimer); try{ speechSynthesis.cancel(); }catch(e){} }
+$('stop').onclick = () => { stopSpeech(); held=null; markVis(); };
+$('speak').onclick = () => {
+  stopSpeech(); held=null; markVis();
+  const text = $('txt').value.trim(); if(!text) return;
+  seq = textToVis(text); st = 0;
+  const begin = () => { if(!playing){ playing=true; st=0; } };
+  if (on('voice') && 'speechSynthesis' in window) {
+    try {
+      utt = new SpeechSynthesisUtterance(text); utt.rate = P.rate;
+      utt.onstart = begin;
+      utt.onboundary = e => { if(!seq || e.name && e.name!=='word') return; const it = seq.find(x=>x.ci>=e.charIndex); if(it && Math.abs(it.t - st) > 60/P.rate) st = it.t; };
+      utt.onend = () => { if(seq) st = Math.max(st, seq[seq.length-1].t); };
+      speechSynthesis.speak(utt);
+      startTimer = setTimeout(begin, 700);
+    } catch(e){ begin(); }
+  } else begin();
+};
+
+// ---- IMU sim: drag, wobble, spring back
+const imu = {pitch:0,yaw:0,roll:0};
+let dragging=false, lx=0, ly=0;
+const bench = $('bench');
+bench.addEventListener('pointerdown', e=>{ dragging=true; lx=e.clientX; ly=e.clientY; bench.setPointerCapture(e.pointerId); });
+bench.addEventListener('pointermove', e=>{ if(!dragging) return;
+  const dx=e.clientX-lx, dy=e.clientY-ly; lx=e.clientX; ly=e.clientY;
+  if (e.shiftKey) setAng('roll', P.roll + dx*0.4);
+  else { setAng('yaw', P.yaw + dx*0.35); setAng('pitch', P.pitch - dy*0.35); }
+});
+const end = ()=>{ dragging=false; };
+bench.addEventListener('pointerup', end); bench.addEventListener('pointercancel', end);
+function setAng(id,v){ const el=$(id); v=Math.max(+el.min,Math.min(+el.max,v)); el.value=v; P[id]=v; const o=document.querySelector(`output[data-for="${id}"]`); o.textContent=Math.round(v)+'°'; }
+
+// ---- Spring state
+const spr = (s,target,dt,w)=>{ const a = -w*w*(s.x-target) - 2*w*s.v; s.v += a*dt; s.x += s.v*dt; };
+const gx={x:0,v:0}, gy={x:0,v:0}, rot={x:0,v:0};
+const fy={x:0,v:0}, fsc={x:1,v:0};
+// ---- Listening: eyes become waveforms. Bands are 0..1, index 0 = lowest frequency.
+const NB = 8; let listening=false, lf=0; const bands=new Array(NB).fill(0), bandT=new Array(NB).fill(0);
+let simT=0, simNext=0, wordEnd=0, simStep=0, actx=null, abuf=null, asrc=null, an=null, fbin=null;
+function setListen(v){ listening=v; $('listen').textContent = v ? 'Stop listening' : 'Start listening'; }
+$('listen').onclick = () => setListen(!listening);
+$('aload').onclick = () => $('afile').click();
+$('afile').onchange = async () => {
+  const f=$('afile').files[0]; $('afile').value=''; if(!f) return;
+  try { actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    abuf = await actx.decodeAudioData(await f.arrayBuffer()); $('aplay').disabled=false; $('anote').textContent='Loaded '+f.name+'. Press Play file.'; }
+  catch(e){ $('anote').textContent='Could not decode that audio file.'; }
+};
+$('aplay').onclick = async () => {
+  if (!abuf) return;
+  if (asrc){ try{asrc.stop();}catch(e){} asrc=null; $('aplay').textContent='Play file'; return; }
+  try { await actx.resume();
+    asrc = actx.createBufferSource(); asrc.buffer=abuf; an = actx.createAnalyser(); an.fftSize=1024; an.smoothingTimeConstant=.6;
+    fbin = new Uint8Array(an.frequencyBinCount); asrc.connect(an); an.connect(actx.destination);
+    asrc.onended = () => { asrc=null; $('aplay').textContent='Play file'; };
+    asrc.start(); $('aplay').textContent='Stop file'; setListen(true);
+  } catch(e){ $('anote').textContent='Audio playback was blocked here.'; asrc=null; }
+};
+function updateBands(dt){
+  if (asrc && an){ // real audio: log-spaced bands from ~90 Hz to ~6 kHz
+    an.getByteFrequencyData(fbin); const sr=actx.sampleRate, hz=sr/an.fftSize;
+    for (let i=0;i<NB;i++){ const lo=90*Math.pow(6000/90,i/NB), hi=90*Math.pow(6000/90,(i+1)/NB);
+      let m=0,c=0; for (let b=Math.floor(lo/hz); b<=Math.ceil(hi/hz) && b<fbin.length; b++){ m+=fbin[b]; c++; }
+      bandT[i] = Math.min(1, Math.pow((c?m/c:0)/255, 1.6)*1.6*P.lsens); }
+  } else if (on('lsim')){ // speech-like: words of 3-7 syllables with pauses
+    simT += dt;
+    if (simT>simNext){ const syl=3+Math.floor(Math.random()*5); wordEnd=simT+syl*0.2; simNext=wordEnd+0.12+Math.random()*0.55; }
+    const inWord = simT<wordEnd, syl = Math.pow(Math.abs(Math.sin(simT*Math.PI*5)), 1.4);
+    simStep -= dt;
+    if (simStep<0){ simStep=0.06; const e = inWord ? (0.35+0.65*syl)*(0.7+0.3*Math.random()) : 0.04;
+      for (let i=0;i<NB;i++) bandT[i] = Math.min(1, e*(1-i/NB*0.65)*(0.55+0.45*Math.random())*P.lsens); }
+  } else { simT += dt; for (let i=0;i<NB;i++) bandT[i] = 0.04+0.02*Math.sin(simT*2+i); }
+  for (let i=0;i<NB;i++){ const up = bandT[i]>bands[i]; bands[i] += (bandT[i]-bands[i])*(1-Math.exp(-dt*(up?28:10))); }
+}
+const bandAt = u => { const x=Math.min(1,Math.abs(u))*(NB-1), i=Math.floor(x), f=x-i; return bands[i]*(1-f)+(bands[Math.min(NB-1,i+1)]||0)*f; };
+// waveform shapes for one eye, in face space
+function listenShapes(cx,cy,halfW,maxH,w2,t,phase){
+  const out=[];
+  if ($('lstyle').value==='bars'){
+    const N=Math.round(P.lbars), sp=2*halfW/N, bw=sp*0.3;
+    for (let i=0;i<N;i++){ const u = N>1 ? (i-(N-1)/2)/((N-1)/2) : 0, x=cx+u*(halfW-sp/2);
+      const win = 0.55+0.45*Math.cos(u*Math.PI/2);
+      const h = bw + w2*maxH*win*bandAt(u)*(0.85+0.15*Math.sin(t*9+i*1.7+phase));
+      const a=[]; for (let k=0;k<=12;k++){ const th=Math.PI+k/12*Math.PI; a.push([x+Math.cos(th)*bw, cy-h+bw+Math.sin(th)*bw]); }
+      for (let k=0;k<=12;k++){ const th=k/12*Math.PI; a.push([x+Math.cos(th)*bw, cy+h-bw+Math.sin(th)*bw]); }
+      out.push(a); }
+  } else {
+    const M=56, th=maxH*0.07, top=[], bot=[];
+    for (let k=0;k<=M;k++){ const u=-1+2*k/M, env=Math.pow(Math.sin((u+1)/2*Math.PI),1.3);
+      const wv = 0.55+0.45*Math.sin(u*7 - t*11 + phase)*Math.sin(u*3.1 + t*4.3);
+      const A = th*env + w2*maxH*env*bandAt(u)*wv;
+      top.push([cx+u*halfW, cy-A]); bot.push([cx+u*halfW, cy+A]); }
+    out.push(top.concat(bot.reverse())); }
+  return out;
+}
+const mix = (h,t,k) => { const a=hexRgb(h), b=hexRgb(t); return `rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*k)).join(',')})`; };
+const irs={x:{x:0,v:0},y:{x:0,v:0}}, cuts={x:{x:0,v:0},y:{x:0,v:0}};
+// soft clamp so a disc slides toward the rim but never fully leaves the eye
+const sclamp = (vx,vy,m) => { const d=Math.hypot(vx,vy); if(d<1e-6||m<=0) return [0,0]; const k=m*Math.tanh(d/m)/d; return [vx*k,vy*k]; };
+let ovMode='none', ovShown='none', ovA=0, ovT=0, spinA=0;
+function setOv(m){ ovMode=m; ovT=0; if(m!=='none') ovShown=m; for (const b of $('ovm').children) b.classList.toggle('on', b.dataset.o===m); }
+$('ovm').addEventListener('click', e => { const b=e.target.closest('button'); if(b) setOv(b.dataset.o); });
+let mouth = {...VIS.REST, x:0, wv:0, tg:0},blinkT = 2.5, blinkPh = -1, idleT = 1.5, idle = {x:0,y:0}, wob=0;
+
+// ---- Lens + drawing
+let R=233, C=233, atK=1, K=1.6, cr=1, sr=0, FS=1, FY=0, hc=1, hs=0;
+// face=true applies head tilt, face scale and slide (face layer); overlays pass false.
+function lens(x,y,mul,face){
+  if (face){ const hx = x*hc - y*hs, hy = x*hs + y*hc; x = hx*FS; y = hy*FS + FY; }
+  const X = x*cr - y*sr, Y = x*sr + y*cr;
+  const r = Math.hypot(X,Y); let f = 1;
+  if (K>0.001 && r>1e-6) f = Math.atan(K*r)/atK/r;
+  f *= mul; return [C + X*f*R, C + Y*f*R];
+}
+function poly(pts,mul,stroke,face=true){
+  ctx.beginPath();
+  pts.forEach((p,i)=>{ const q=lens(p[0],p[1],mul,face); i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]); });
+  ctx.closePath(); stroke ? ctx.stroke() : ctx.fill();
+}
+const circ = (cx,cy,r,n=24) => { const a=[]; for(let i=0;i<n;i++){ const t=i/n*Math.PI*2; a.push([cx+Math.cos(t)*r, cy+Math.sin(t)*r]); } return a; };
+// Eye = circle clipped by curved lids. Curvature fades in with the lid so open eyes stay round.
+function eyePts(cx,cy,r,sy,L,dir,n=72){
+  const ax=L.ax||1, ay=L.ay||1, rx=r*ax; sy*=ay;
+  const a=[]; const top=Math.min(L.top,.96-L.bot), kT=Math.min(1,top*4), kB=Math.min(1,L.bot*4);
+  for(let i=0;i<n;i++){ const t=i/n*Math.PI*2; let x=cx+Math.cos(t)*rx, y=cy+Math.sin(t)*r*sy;
+    const ox=(x-cx)*dir, u=Math.max(-1,Math.min(1,(x-cx)/rx)), bow=1-u*u;
+    const yT=cy-r*sy+top*2*r*sy+L.tilt*ox+L.curvT*bow*r*sy*kT;
+    const yB=cy+r*sy-L.bot*2*r*sy-L.curvB*bow*r*sy*kB;
+    y=Math.min(Math.max(y,Math.min(yT,yB)),yB); a.push([x,y]); }
+  return a;
+}
+// Mouth: two lips around a centreline; wv bends the centreline into a dog "ω".
+function mouthPts(cx,cy,m,s,n=64){
+  const a=[]; for(let i=0;i<n;i++){ const t=i/n*Math.PI*2, sn=Math.sin(t), cs=Math.cos(t);
+    const h = sn<0 ? (m.th/2+m.up) : (m.th/2+m.open);
+    const w = (m.wv||0)*Math.abs(Math.sin(Math.PI*cs));
+    a.push([cx + (m.x||0) + cs*m.w*s, cy + sn*h*s - m.smile*s*cs*cs + w*s]); }
+  return a;
+}
+// ---- Flat, Apple-style UI drawn on top of the lens (no distortion, no fringe)
+const UIF = '-apple-system, "SF Pro Text", "Helvetica Neue", Inter, sans-serif';
+function fitText(str, maxW){
+  if (ctx.measureText(str).width <= maxW) return str;
+  let t = str; while (t.length>1 && ctx.measureText(t+'…').width > maxW) t = t.slice(0,-1);
+  return t+'…';
+}
+function rrect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function drawUI(kind, a){
+  ctx.save(); ctx.globalAlpha = a;
+  if (kind==='loading'){
+    const sp=on('ovSpin'), tx=on('ovText') ? $('ldTxt').value.trim() : '';
+    const cy = C + R*(sp && tx ? .36 : .44), ty = C + R*(sp && tx ? .58 : .44);
+    if (sp){ // UIActivityIndicator: 12 capsule spokes, stepping round once a second
+      const step = Math.floor(spinA/(Math.PI*2)*12), ro=R*.075, ri=R*.038;
+      ctx.lineCap='round'; ctx.lineWidth=Math.max(2,R*.022);
+      for (let i=0;i<12;i++){ const ang=i/12*Math.PI*2 - Math.PI/2, age=((step-i)%12+12)%12;
+        ctx.strokeStyle=`rgba(235,235,245,${(a*Math.max(.18,1-age/9)).toFixed(3)})`; ctx.globalAlpha=1;
+        ctx.beginPath(); ctx.moveTo(C+Math.cos(ang)*ri, cy+Math.sin(ang)*ri); ctx.lineTo(C+Math.cos(ang)*ro, cy+Math.sin(ang)*ro); ctx.stroke(); }
+      ctx.globalAlpha=a;
+    }
+    if (tx){ ctx.font=`500 ${Math.round(R*.068)}px ${UIF}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillStyle='rgba(235,235,245,.62)'; ctx.fillText(fitText(tx, R*1.1), C, ty); }
+  } else if (kind==='alert'){
+    // iOS-style banner: dark pill, coloured icon disc, title + subtitle. Drops in from the top.
+    const w=R*1.24, h=R*.27, x=C-w/2, y=C-R*.66 - (1-a)*R*.18, s=.92+.08*a;
+    ctx.translate(C, y+h/2); ctx.scale(s,s); ctx.translate(-C, -(y+h/2));
+    ctx.shadowColor='rgba(0,0,0,.5)'; ctx.shadowBlur=R*.06; ctx.shadowOffsetY=R*.015;
+    rrect(x,y,w,h,h/2); ctx.fillStyle='rgba(44,44,46,.96)'; ctx.fill();
+    ctx.shadowColor='transparent'; ctx.strokeStyle='rgba(255,255,255,.08)'; ctx.lineWidth=1; ctx.stroke();
+    const ir=h*.33, ix=x+h*.5, iy=y+h/2;
+    ctx.beginPath(); ctx.arc(ix,iy,ir,0,Math.PI*2); ctx.fillStyle=$('cAlert').value; ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font=`700 ${Math.round(ir*1.3)}px ${UIF}`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('!', ix, iy+ir*.04);
+    const tx0 = ix+ir+h*.2, maxW = x+w-h*.42-tx0;
+    ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+    ctx.font=`600 ${Math.round(R*.068)}px ${UIF}`; ctx.fillStyle='#fff';
+    ctx.fillText(fitText($('alTitle').value.trim(), maxW), tx0, iy-h*.04);
+    ctx.font=`400 ${Math.round(R*.056)}px ${UIF}`; ctx.fillStyle='rgba(235,235,245,.6)';
+    ctx.fillText(fitText($('alBody').value.trim(), maxW), tx0, iy+h*.26);
+  }
+  ctx.restore();
+}
+
+function frame(now){
+  const dt = Math.min(0.05, (now-(frame.l||now))/1000); frame.l = now;
+  const res = +$('res').value; if (cv.width!==res){ cv.width=cv.height=res; }
+  R = C = res/2; K = P.k; atK = Math.atan(K)||1;
+
+  // IMU input
+  if (on('wobble') && !dragging){ wob += dt; setAng('pitch', 22*Math.sin(wob*1.1)); setAng('yaw', 30*Math.sin(wob*0.7+1)); setAng('roll', 25*Math.sin(wob*0.5)); }
+  else if (on('springback') && !dragging){ for (const id of ['pitch','yaw','roll']) if (Math.abs(P[id])>0.05) setAng(id, P[id]*Math.exp(-dt*3)); else if(P[id]!==0) setAng(id,0); }
+  const rad = Math.PI/180;
+  $('device').style.transform = on('show3d') ? `rotateX(${P.pitch}deg) rotateY(${P.yaw}deg) rotateZ(${P.roll}deg)` : 'none';
+
+  // expression targets
+  exprT += dt; let X = EXPR[expr](exprT); const la = 1-Math.exp(-dt*9);
+  lf += ((listening?1:0) - lf) * (1-Math.exp(-dt*7));
+  if (lf>0.01) updateBands(dt);
+  if (listening) X = {...X, topL:0,topR:0,botL:0,botR:0,curvT:0,curvB:0,tilt:0,head:.12,bob:0, mouth:{...DOGM, w:.07, smile:.012}};
+  // overlays: slide the face, look at the content
+  ovT += dt; spinA = (spinA + dt*5) % (Math.PI*2);
+  if (ovMode==='alert' && on('adis') && ovT>4) setOv('none');
+  const ovGaze = ovMode==='loading' ? {x:.05*Math.cos(spinA), y:.11+.03*Math.sin(spinA), s:1} : ovMode==='alert' ? {x:0, y:-.12, s:1.1} : {x:0,y:0,s:1};
+  for (const k in lids){ let v = X[k]; if(k==='gx') v+=ovGaze.x; if(k==='gy') v+=ovGaze.y; if(k==='size') v*=ovGaze.s; lids[k] += (v - lids[k])*la; }
+  spr(fy, ovMode==='loading' ? -P.slide : ovMode==='alert' ? P.slide : 0, dt, 9);
+  spr(fsc, ovMode==='none' ? 1 : P.oscale, dt, 9);
+  ovA += ((ovMode==='none'?0:1) - ovA) * (1-Math.exp(-dt*(ovMode==='none'?14:5)));
+  FS = fsc.x; FY = fy.x + lids.bob; hc = Math.cos(lids.head); hs = Math.sin(lids.head);
+  // idle glances (neutral only)
+  idleT -= dt;
+  if (idleT<0){ idleT = 1.2+Math.random()*2.8; idle = on('idle') && !playing && expr==='neutral' ? {x:(Math.random()-.5)*.14, y:(Math.random()-.5)*.08} : {x:0,y:0}; }
+  // gaze counters tilt so the eyes keep looking at the viewer
+  const tx = -Math.sin(P.yaw*rad)*P.gain + idle.x + lids.gx, ty = Math.sin(P.pitch*rad)*P.gain + idle.y + lids.gy;
+  spr(gx, tx, dt, 14); spr(gy, ty, dt, 14);
+  { // inner discs: offset in eye radii, driven by the same gaze target with their own lag
+    const gn = 1/Math.max(.05, P.er);
+    // rest positions in eye radii: iris low in the eye, cut-out in a top corner
+    const [ia,ib] = sclamp(tx*P.irt*gn*.5, ty*P.irt*gn*.5, .45);
+    const [ca2,cb2] = sclamp(tx*P.cut*gn*.5, ty*P.cut*gn*.5, .4);
+    spr(irs.x, ia, dt, 10); spr(irs.y, P.irr+ib, dt, 10); spr(cuts.x, ca2, dt, 8); spr(cuts.y, cb2, dt, 8);
+  }
+  spr(rot, on('level') ? -P.roll*rad : 0, dt, 12);
+  cr = Math.cos(rot.x); sr = Math.sin(rot.x);
+
+  // blink
+  let sy = 1;
+  if (on('blink') && !listening) { blinkT -= dt; if (blinkT<0 && blinkPh<0){ blinkPh=0; blinkT = 2+Math.random()*4; }
+    if (blinkPh>=0){ blinkPh += dt/X.blink;sy = 1 - Math.sin(Math.min(1,blinkPh)*Math.PI)*0.92; if (blinkPh>=1) blinkPh=-1; } }
+
+  // mouth target
+  let tv = 'REST';
+  if (held) tv = held;
+  else if (playing && seq){ st += dt*1000*P.rate; const it = [...seq].reverse().find(x=>x.t<=st) || seq[0]; tv = it.v; if (st > seq[seq.length-1].t + seq[seq.length-1].d) { playing=false; seq=null; } }
+  let tgt = VIS[tv], a = 1-Math.exp(-dt*26);
+  if (!held && !playing && X.mouth){ tgt = X.mouth; a = 1-Math.exp(-dt*10); $('now').textContent = expr; }
+  else $('now').textContent = tv;
+  for (const k in mouth) mouth[k] += ((tgt[k]||0)-mouth[k])*a;
+
+  // draw
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalCompositeOperation='source-over'; ctx.fillStyle=$('cBg').value; ctx.fillRect(0,0,res,res);
+  ctx.save(); ctx.beginPath(); ctx.arc(C,C,R,0,Math.PI*2); ctx.clip();
+
+  if (on('grid')){
+    ctx.strokeStyle='rgba(20,184,212,.35)'; ctx.lineWidth=1;
+    for (let g=-1.4; g<=1.41; g+=0.2){ for (const vert of [0,1]){ ctx.beginPath(); for(let s=-1.4;s<=1.41;s+=0.05){ const q = vert?lens(g,s,1):lens(s,g,1); s<=-1.39?ctx.moveTo(q[0],q[1]):ctx.lineTo(q[0],q[1]); } ctx.stroke(); } }
+  }
+
+  const EW = P.ew;   // eye width multiplier (1 = round)
+  const er = P.er*lids.size, LC = {tilt:lids.tilt+P.lti,curvT:lids.curvT,curvB:lids.curvB,ax:EW,ay:1};
+  const eL = eyePts(-P.ex+gx.x, P.ey+gy.x, er, sy, {...LC, top:lids.topL+P.lt, bot:lids.botL+P.lb}, -1);
+  const eR = eyePts( P.ex+gx.x, P.ey+gy.x, er, sy, {...LC, top:lids.topR+P.lt, bot:lids.botR+P.lb},  1);
+  // Disc cut-outs (face space). Punched out last, at every colour pass's lens scale, so the hole is clean:
+  // no coloured fringe is left inside or around the notch.
+  const cutFor = ex0 => { if(!on('cutout')) return null; const c=$('cuc').value;
+    const side = c==='tr'?1 : c==='tl'?-1 : c==='to'?Math.sign(ex0) : -Math.sign(ex0), d=P.cud*Math.SQRT1_2;
+    return circ(ex0+gx.x+(side*d*EW+cuts.x.x)*er, P.ey+gy.x+(-d+cuts.y.x)*er, er*P.cus, 40); };
+  const cL = lf>.3 ? null : cutFor(-P.ex), cR = lf>.3 ? null : cutFor(P.ex);
+  // listening morph: the eyes squash shut like a blink, then the waveform grows out of the line
+  const shut = Math.min(1, lf*1.6), w2 = Math.max(0, Math.min(1, (lf-.35)/.65));
+  if (shut>0){ const k = 1-.94*shut; for (const pts of [eL,eR]){ const cy0=P.ey+gy.x; for (const p of pts) p[1] = cy0+(p[1]-cy0)*k; } }
+  const waves = w2>0.01 ? [-P.ex,P.ex].flatMap((ex0,j)=>listenShapes(ex0+gx.x, P.ey+gy.x, er*EW*1.05, er*P.lheight, w2, now/1000, j*1.3)) : [];
+  const mcx = gx.x*P.mpar, mcy = P.my+gy.x*P.mpar;
+  const mp = mouthPts(mcx, mcy, mouth, P.ms);
+  const outline = on('outline'), closed = mouth.open+mouth.up < 0.012;
+  // Shapes go on a transparent layer so the colour fringe adds per channel, then over the background.
+  if (off.width!==res){ off.width=off.height=res; }
+  const oc = ctx; ctx = octx;
+  ctx.setTransform(1,0,0,1,0,0); ctx.globalCompositeOperation='source-over'; ctx.clearRect(0,0,res,res);
+  ctx.lineWidth = Math.max(2, res*0.012); ctx.lineJoin='round';
+  const ce = hexRgb($('cEye').value), cm = hexRgb($('cMouth').value);
+  const fringe = P.ca>0.0005;
+  const passes = fringe ? [[0,1-P.ca],[1,1],[2,1+P.ca]] : [[-1,1]];
+  ctx.globalCompositeOperation = fringe ? 'lighter' : 'source-over';
+  const chan = (c,i) => i<0 ? `rgb(${c[0]},${c[1]},${c[2]})` : `rgb(${i===0?c[0]:0},${i===1?c[1]:0},${i===2?c[2]:0})`;
+  const trace = (pts,mul) => pts.forEach((p,i)=>{ const q=lens(p[0],p[1],mul,true); i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]); });
+  const clipOut = (cut,mul) => { if(!cut) return; ctx.beginPath(); ctx.rect(0,0,res,res); trace(cut,mul); ctx.closePath(); ctx.clip('evenodd'); };
+  const clipIn = (pts,mul) => { ctx.beginPath(); trace(pts,mul); ctx.closePath(); ctx.clip(); };
+  for (const [ch,mul] of passes){
+    ctx.fillStyle = chan(ce,ch);
+    if (lf<.62){ poly(eL,mul); poly(eR,mul); }
+    for (const w of waves) poly(w,mul);
+    ctx.fillStyle = ctx.strokeStyle = chan(cm,ch); poly(mp, mul, outline && !closed);
+  }
+  // Iris: a wide oval resting low in the eye, clipped to the eye and kept out of the cut-out.
+  if (on('iris') && lf<.3){
+    ctx.globalCompositeOperation='source-over'; ctx.fillStyle=$('cIris').value;
+    for (const [pts,cut,ex0] of [[eL,cL,-P.ex],[eR,cR,P.ex]]){
+      const rx=er*EW*P.irs, ry=er*P.irs/P.ira, icx=ex0+gx.x+irs.x.x*er*EW, icy=P.ey+gy.x+irs.y.x*er;
+      ctx.save(); clipIn(pts,1);
+      poly(circ(0,0,1,48).map(([x,y])=>[icx+x*rx, icy+y*ry]),1);
+      ctx.restore();
+    }
+  }
+  if (cL || cR){
+    ctx.globalCompositeOperation='destination-out'; ctx.fillStyle='#000';
+    for (const cut of [cL,cR]) for (const [,mul] of passes) poly(cut, mul);
+    ctx.globalCompositeOperation='source-over';
+  }
+  ctx = oc; ctx.globalCompositeOperation='source-over'; ctx.drawImage(off,0,0);
+
+  if (P.vig>0){ const g = ctx.createRadialGradient(C,C,R*0.45,C,C,R); g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,`rgba(0,0,0,${P.vig})`); ctx.fillStyle=g; ctx.fillRect(0,0,res,res); }
+  // Listening glow: a blue gradient rising from the rim, with a lighter accent that drifts round
+  // the edge and swells with the voice level. Drawn flat on top of the lens.
+  if (lf>0.01 && P.lglow>0){
+    const lvl = bands.reduce((a,b)=>a+b,0)/NB, k = lf*P.lglow*(0.6+0.6*Math.min(1,lvl*1.8)), t = now/1000;
+    const rgba = (h,a) => { const c=hexRgb(h); return `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0,Math.min(1,a)).toFixed(3)})`; };
+    ctx.globalCompositeOperation='lighter';
+    let g = ctx.createRadialGradient(C,C,R*.5,C,C,R);
+    g.addColorStop(0, rgba($('cGlow').value,0)); g.addColorStop(.7, rgba($('cGlow').value,.12*k));
+    g.addColorStop(.92, rgba($('cGlow').value,.5*k)); g.addColorStop(1, rgba($('cGlow').value,.85*k));
+    ctx.fillStyle=g; ctx.fillRect(0,0,res,res);
+    // bottom-up wash so the lower half is a touch brighter
+    g = ctx.createLinearGradient(0,res,0,res*.35);
+    g.addColorStop(0, rgba($('cGlow').value,.35*k)); g.addColorStop(1, rgba($('cGlow').value,0));
+    ctx.fillStyle=g; ctx.fillRect(0,0,res,res);
+    for (const [ph,sp] of [[0,.55],[Math.PI,.4]]){ // two accent highlights orbiting the rim
+      const a = t*sp+ph, ax = C+Math.cos(a)*R*.95, ay = C+Math.sin(a)*R*.95;
+      g = ctx.createRadialGradient(ax,ay,0,ax,ay,R*.6);
+      g.addColorStop(0, rgba($('cGlow2').value,.55*k)); g.addColorStop(1, rgba($('cGlow2').value,0));
+      ctx.fillStyle=g; ctx.fillRect(0,0,res,res);
+    }
+    ctx.globalCompositeOperation='source-over';
+  }
+  if (ovA>0.01 && ovShown!=='none') drawUI(ovShown, Math.min(1,ovA));
+  if (P.glare>0){
+    ctx.globalCompositeOperation='lighter';
+    const g = ctx.createRadialGradient(C-R*0.38,C-R*0.48,0,C-R*0.38,C-R*0.48,R*0.55);
+    g.addColorStop(0,`rgba(255,255,255,${P.glare})`); g.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.ellipse(C-R*0.38,C-R*0.48,R*0.55,R*0.32,-0.6,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle=`rgba(255,255,255,${P.glare*0.6})`; ctx.lineWidth=res*0.006;
+    ctx.beginPath(); ctx.arc(C,C,R*0.93,Math.PI*1.08,Math.PI*1.42); ctx.stroke();
+    ctx.globalCompositeOperation='source-over';
+  }
+  ctx.restore();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---- Preview size
+function sizeMode(){
+  const m = $('size').value, d = $('device'), res = +$('res').value;
+  d.classList.toggle('pix', m==='pix');
+  d.style.setProperty('--dev', m==='real' ? '172px' : m==='pix' ? '96%' : '72%');
+  $('cap').textContent = `${res} × ${res} round AMOLED · ${m==='real'?'approx. 1.5″ at 96 CSS px/in · ':''}drag to tilt, shift-drag to roll`;
+}
+$('size').onchange = sizeMode; $('res').onchange = sizeMode; sizeMode();
+
+const say = m => { $('status').textContent = m; clearTimeout(say.t); say.t = setTimeout(()=>$('status').textContent='', 3500); };
+async function copyText(t, label){ try{ await navigator.clipboard.writeText(t); say(label+' copied'); }catch(e){ say('Clipboard blocked: select the text below and copy'); const c=$('code'); c.textContent=t; c.hidden=false; } }
+
+// ---- Config: saved on the device (debounced), download, load, reset
+const S_RANGES = ids.filter(i=>!['pitch','yaw','roll'].includes(i));
+const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways'];
+const S_TEXT = ['res','size','cBg','cEye','cMouth','cAlert','cIris','cuc','lstyle','cGlow','cGlow2','txt','ldTxt','alTitle','alBody'];
+function getCfg(){ const c={app:'lensed-face',version:1};
+  S_RANGES.forEach(i=>c[i]=+$(i).value); S_CHECKS.forEach(i=>c[i]=$(i).checked); S_TEXT.forEach(i=>c[i]=$(i).value); c.expr=expr; return c; }
+function applyCfg(c){
+  if(!c || typeof c!=='object') throw new Error('not a config');
+  S_RANGES.forEach(i=>{ if(Number.isFinite(c[i])) $(i).value=c[i]; });
+  S_CHECKS.forEach(i=>{ if(typeof c[i]==='boolean') $(i).checked=c[i]; });
+  S_TEXT.forEach(i=>{ if(typeof c[i]!=='string') return;
+    if(i.startsWith('c') && !/^#[0-9a-f]{6}$/i.test(c[i])) return;
+    if(['res','size'].includes(i) && ![...$(i).options].some(o=>o.value===c[i])) return;
+    $(i).value=c[i]; });
+  readAll(); linkMouth(); sizeMode();
+  if (typeof c.expr==='string' && EXPR[c.expr]) setExpr(c.expr);
+}
+const DEFAULTS = getCfg();
+const NOT_CFG = ['pitch','yaw','roll','file','ssid','wpass','orkey','mFilter','nets','mChat','mStt','mTts','mVoice','afile'];
+function scheduleSave(){
+  if (!loaded || !online) return;
+  clearTimeout(scheduleSave.t);
+  const t = scheduleSave.t = setTimeout(()=>{ post('/api/config', getCfg()).catch(e=>say('Save failed: '+e.message)).finally(()=>{ if (scheduleSave.t===t) scheduleSave.t=0; }); }, 350);
+}
+document.addEventListener('input', e=>{ if(!NOT_CFG.includes(e.target.id)) scheduleSave(); });
+document.addEventListener('change', e=>{ if(!NOT_CFG.includes(e.target.id)) scheduleSave(); });
+
+function linkMouth(){ const l=$('mlink').checked; $('cMouth').disabled=l; if(l) $('cMouth').value=$('cEye').value; }
+$('mlink').addEventListener('change', linkMouth); $('cEye').addEventListener('input', linkMouth);
+
+$('copyCfg').onclick = () => copyText(JSON.stringify(getCfg(), null, 2), 'Config JSON');
+$('reset').onclick = () => { applyCfg(DEFAULTS); setExpr('neutral'); scheduleSave(); say('Reset to defaults'); };
+$('loadCfg').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value=''; if(!f) return;
+  try { applyCfg(JSON.parse(await f.text())); scheduleSave(); say('Loaded '+f.name); }
+  catch(e){ say('That file is not a face config'); }
+};
+
+$('dlCfg').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(getCfg(), null, 2)], {type: 'application/json'}));
+  a.download = 'lensed-face-config.json'; document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+
+linkMouth();
+
+// ---- Device link: the page is served by the face itself
+const stat = (id, msg, err) => { const e=$(id); e.textContent = msg; e.classList.toggle('err', !!err); };
+async function api(path, opts){
+  const r = await fetch(path, Object.assign({headers:{'Content-Type':'application/json'}, cache:'no-store'}, opts||{}));
+  let j = null; try { j = await r.json(); } catch(e){}
+  if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  return j;
+}
+const post = (path, body) => api(path, {method:'POST', body: JSON.stringify(body)});
+const send = body => { if (online) post('/api/action', body).catch(()=>{}); };
+
+function showDevice(d){
+  const n = d.net || {}, parts = [];
+  if (n.sta_ip) parts.push('On ' + n.sta_ssid + ' at ' + n.sta_ip);
+  else if (n.connecting) parts.push('Joining ' + n.sta_ssid + '...');
+  else if (n.sta_ssid) parts.push(n.error || ('Not connected to ' + n.sta_ssid));
+  else parts.push('No Wi-Fi saved yet');
+  if (n.ap_on) parts.push('hotspot ' + n.ap_ssid);
+  $('devStatus').textContent = parts.join(' · ');
+  deviceOnline = !!n.sta_ip;
+}
+let deviceOnline = false, savedSsid = '';
+const passHint = () => { $('wpass').placeholder = savedSsid && $('ssid').value.trim() === savedSsid ? 'Saved — leave blank to keep it' : ''; };
+$('ssid').addEventListener('input', passHint);
+async function refresh(first){
+  try {
+    const s = await api('/api/state');
+    online = true;
+    if (first){
+      if (s.config && Object.keys(s.config).length) applyCfg(s.config);
+      const m = s.device.models || {};
+      keepSel('mChat', m.chat); keepSel('mStt', m.stt); keepSel('mTts', m.tts); keepSel('mVoice', m.voice);
+      stat('orstat', s.device.has_key ? 'Key saved (' + s.device.key_hint + ')' : 'No key saved yet');
+      if (s.device.net && s.device.net.sta_ssid){ $('ssid').value = s.device.net.sta_ssid; savedSsid = s.device.net.sta_ssid; passHint(); }
+    }
+    // the device menu can change the background, and saves from here send every setting
+    else if (!scheduleSave.t && s.config && /^#[0-9a-f]{6}$/i.test(s.config.cBg)) $('cBg').value = s.config.cBg;
+    showDevice(s.device);
+  } catch(e){
+    online = false;
+    $('devStatus').textContent = 'Face not reachable. This page is only a preview until it is.';
+  }
+  if (first) loaded = true;
+}
+let online = false, loaded = false;
+refresh(true);
+setInterval(()=>refresh(false), 5000);
+
+// mirror live actions to the face
+{ const so = setOv; setOv = m => { so(m); send({overlay: m}); }; }
+{ const sl = setListen; setListen = v => { sl(v); send({listen: v}); }; }
+$('speak').addEventListener('click', () => { const t=$('txt').value.trim(); if (t) send({speak: t}); });
+$('stop').addEventListener('click', () => send({stop: true}));
+$('reboot').onclick = () => post('/api/reboot', {}).then(()=>stat('wstat','Restarting...')).catch(e=>stat('wstat', e.message, true));
+
+// Wi-Fi
+$('scan').onclick = async () => {
+  stat('wstat', 'Scanning...');
+  try {
+    const list = await api('/api/scan');
+    $('nets').innerHTML = '<option value="">' + list.length + ' networks found</option>';
+    for (const n of list){ const o = document.createElement('option'); o.value = n.ssid; o.textContent = n.ssid + '  (' + n.rssi + ' dBm' + (n.secure ? ', secured' : ', open') + ')'; $('nets').appendChild(o); }
+    stat('wstat', '');
+  } catch(e){ stat('wstat', 'Scan failed: ' + e.message, true); }
+};
+$('nets').onchange = () => { if ($('nets').value){ $('ssid').value = $('nets').value; $('wpass').focus(); } };
+$('wsave').onclick = async () => {
+  const ssid = $('ssid').value.trim(), pass = $('wpass').value;
+  if (!ssid) return stat('wstat', 'Enter the network name', true);
+  try { await post('/api/wifi', {ssid, pass}); $('wpass').value=''; savedSsid = ssid; passHint();
+    stat('wstat', 'Saved. The face is joining ' + ssid + ' and will show its new address. If you are on its hotspot you may drop off for a moment.'); }
+  catch(e){ stat('wstat', e.message, true); }
+};
+$('wforget').onclick = async () => { try { await post('/api/wifi/forget', {}); $('ssid').value=''; stat('wstat', 'Forgotten. The face is back to hotspot-only setup.'); } catch(e){ stat('wstat', e.message, true); } };
+
+// OpenRouter
+$('orsave').onclick = async () => {
+  const key = $('orkey').value.trim();
+  if (!key) return stat('orstat', 'Paste a key first', true);
+  stat('orstat', 'Checking key...');
+  try { const r = await post('/api/openrouter/key', {key}); $('orkey').value='';
+    const i = r.info || {}, bits = ['Key saved (' + r.key_hint + ')'];
+    if (i.label) bits.push(i.label);
+    if (typeof i.limit_remaining === 'number') bits.push('$' + i.limit_remaining.toFixed(2) + ' left');
+    if (i.is_free_tier) bits.push('free tier');
+    stat('orstat', bits.join(' · '));
+  } catch(e){ stat('orstat', e.message, true); }
+};
+$('orclear').onclick = async () => { try { await post('/api/openrouter/key', {key:''}); stat('orstat', 'Key removed'); } catch(e){ stat('orstat', e.message, true); } };
+
+const MODELS = {chat: [], stt: [], tts: []};
+const SEL = {chat: 'mChat', stt: 'mStt', tts: 'mTts'};
+function keepSel(id, v){ const s=$(id); if (v && ![...s.options].some(o=>o.value===v)){ const o=document.createElement('option'); o.value=v; o.textContent=v; s.appendChild(o); } if (v) s.value = v; }
+const price = m => (m.in_per_m != null && m.in_per_m > 0) ? ' · $' + m.in_per_m.toFixed(2) + '/M in' : (m.in_per_m === 0 ? ' · free' : '');
+function fill(kind){
+  const id = SEL[kind], s = $(id), cur = s.value;
+  const f = kind === 'chat' ? $('mFilter').value.trim().toLowerCase() : '';
+  const list = MODELS[kind].filter(m => !f || m.id.toLowerCase().includes(f) || m.name.toLowerCase().includes(f));
+  s.innerHTML = '<option value="">' + (MODELS[kind].length ? 'Choose (' + list.length + ' shown)' : 'Load models first') + '</option>';
+  for (const m of list.slice(0, 400)){ const o=document.createElement('option'); o.value=m.id; o.textContent=m.name + ' — ' + m.id + price(m); s.appendChild(o); }
+  keepSel(id, cur);
+}
+$('mFilter').addEventListener('input', () => fill('chat'));
+async function loadVoices(keep){
+  const model = $('mTts').value, cur = keep ? $('mVoice').value : '';
+  $('mVoice').replaceChildren(new Option('Default', ''));
+  keepSel('mVoice', cur);
+  if (!model) return;
+  try {
+    const list = (await api('/api/openrouter/voices?model=' + model)).voices || [];
+    if ($('mTts').value !== model) return;
+    $('mVoice').replaceChildren(new Option('Default', ''), ...list.map(v => new Option(v, v)));
+    keepSel('mVoice', cur);
+  } catch(e){ stat('mstat', 'Voices: ' + e.message, true); }
+}
+$('mTts').addEventListener('change', () => loadVoices(false));
+$('mLoad').onclick = async () => {
+  for (const kind of ['chat','stt','tts']){
+    stat('mstat', 'Loading ' + {chat:'chat', stt:'speech-to-text', tts:'text-to-speech'}[kind] + ' models...');
+    try { MODELS[kind] = (await api('/api/openrouter/models?kind=' + kind)).models || []; fill(kind); }
+    catch(e){ return stat('mstat', e.message, true); }
+  }
+  stat('mstat', MODELS.chat.length + ' chat, ' + MODELS.stt.length + ' speech-to-text and ' + MODELS.tts.length + ' text-to-speech models');
+  loadVoices(true);
+};
+$('mSave').onclick = async () => {
+  try { await post('/api/openrouter/models', {chat: $('mChat').value, stt: $('mStt').value, tts: $('mTts').value, voice: $('mVoice').value}); stat('mstat', 'Models saved'); }
+  catch(e){ stat('mstat', e.message, true); }
+};
+}
+</script>
+</body>
+</html>

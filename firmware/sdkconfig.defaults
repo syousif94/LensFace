@@ -1,0 +1,47 @@
+# --- CPU, flash, stacks
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+# Resolved from target/<triple>/<profile>/build/esp-idf-sys-*/out, so climb back to firmware/.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../../../../../partitions.csv"
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+CONFIG_FREERTOS_HZ=1000
+
+# --- 8 MB octal PSRAM (ESP32-S3R8). Large allocations (frame buffer, plate, JSON bodies) land here.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+# Search results arrive as many pieces of a few KB, which used up internal RAM at the 4096 default.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Static receive buffers are 1.6 KB of internal RAM each; PSRAM raises the default to 16.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
+
+# --- Rendering streams the PSRAM frame/plate; bigger cache lines make those bursts cheaper.
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+# --- TLS for OpenRouter
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
+# --- Live transcription uploads: with hardware AES and Wi-Fi code in IRAM (both defaults), these
+# are about 4x faster than with software AES, Wi-Fi in flash and a size-optimised IDF.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# --- HTTP server (setup page) and sockets
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_HTTPD_MAX_URI_LEN=512
+CONFIG_LWIP_MAX_SOCKETS=16
+
+# --- The 5760-byte default windows cap Wi-Fi throughput well below what live transcription uploads need.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_WND_DEFAULT=16384
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
+
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10

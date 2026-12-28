@@ -1,0 +1,9 @@
+# Host workspace: the shared renderer and a desktop simulator.
+# The ESP32 firmware lives in ./firmware and is built on its own (it needs the Xtensa toolchain).
+[workspace]
+resolver = "2"
+members = ["face-core", "face-sim"]
+exclude = ["firmware"]
+
+[profile.release]
+opt-level = 3

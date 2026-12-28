@@ -1,0 +1,6 @@
+target/
+firmware/target/
+firmware/.embuild/
+firmware/sdkconfig
+frames/
+.DS_Store
