@@ -1,5 +1,7 @@
 #!/bin/sh
-# Build the firmware and publish it as a GitHub release, which faces on Wi-Fi then install.
+# Build the firmware and publish it as a GitHub release with two files:
+#   lensed-face-fw.bin    the app alone, which faces on Wi-Fi install by themselves
+#   lensed-face-full.bin  bootloader, partition table and app, which the Mac flasher writes over USB
 # The tag is v<version> from firmware/Cargo.toml, so raise the version there first.
 set -eu
 cd "$(dirname "$0")/../firmware"
@@ -17,8 +19,12 @@ fi
 
 [ -f "$HOME/export-esp.sh" ] && . "$HOME/export-esp.sh"
 cargo build --release
+out=target/xtensa-esp32s3-espidf/release
 image=target/lensed-face-fw.bin
-espflash save-image --chip esp32s3 target/xtensa-esp32s3-espidf/release/lensed-face-fw "$image"
+full=target/lensed-face-full.bin
+espflash save-image --chip esp32s3 "$out/lensed-face-fw" "$image"
+espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 16mb \
+    --bootloader "$out/bootloader.bin" --partition-table partitions.csv "$out/lensed-face-fw" "$full"
 
 git push origin HEAD
-gh release create "$tag" "$image" --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes
+gh release create "$tag" "$image" "$full" --target "$(git rev-parse HEAD)" --title "$tag" --generate-notes

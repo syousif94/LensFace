@@ -14,9 +14,22 @@ AMOLED over QSPI, BMI270 IMU), with a phone-friendly setup page served by the de
 | `face-core/` | `no_std` + `alloc` renderer and animation: lens mapping, anti-aliased polygon rasteriser, eyes/iris/cut-outs, lids, dog-style expressions, viseme mouth, listening waveforms + glow, iOS-style loading/alert overlays. Config JSON is identical to the web page's. |
 | `face-sim/` | Desktop simulator: renders scenes to PNG and prints the per-frame cost. |
 | `firmware/` | ESP-IDF (std) firmware: board power-up, CO5300 driver, BMI270, Wi-Fi hotspot + captive portal, HTTP API, NVS storage, OpenRouter, updates from GitHub releases. |
+| `flasher/` | Lensed Face Flasher, a Mac app that writes released firmware to a face over USB with nothing else installed. |
 | `firmware/web/index.html` | The setup page (embedded in the firmware). Live preview + every face setting, Wi-Fi, OpenRouter key and model pickers. |
 
-## Build and flash
+## Flash with the Mac app
+
+Lensed Face Flasher needs no toolchain. Connect the face with a USB-C data cable, pick a firmware version
+(it lists this repository's releases, or takes a `lensed-face-full.bin` file) and press *Flash Firmware*.
+It talks to the ESP32-S3's ROM bootloader itself, checks what it wrote and restarts the face. Saved settings
+are kept unless *Also erase saved settings* is on.
+
+Build it from `flasher/LensedFaceFlasher.xcodeproj` (generated from `flasher/project.yml` by `xcodegen`), or
+publish a signed, notarized `.dmg` with `scripts/release-flasher.sh`, which builds through
+[SelfStore](https://syousif94.github.io/SelfStore/). `flasher/Tests/FlasherChecks.swift` flashes an image into
+a pretend chip; the command to run it is at the top of the file.
+
+## Build and flash from source
 
 You need Espressif's Rust toolchain and two helpers:
 
@@ -36,8 +49,8 @@ app partitions, and a partition table can only be changed over USB. Its settings
 ## Updates
 
 On Wi-Fi the face looks at this repository's [releases](https://github.com/syousif94/lensed-face/releases)
-shortly after it connects and then twice a day. When the newest release has a higher version than the
-running firmware, it downloads that release's `lensed-face-fw.bin` into the spare app partition, checks
+shortly after it connects and then twice a day. When the highest `v<version>` release has a higher version
+than the running firmware, it downloads that release's `lensed-face-fw.bin` into the spare app partition, checks
 it and restarts into it; settings are kept. It waits for a chat or a ringing timer to end first. If the
 new firmware fails to start, the bootloader goes back to the previous one, provided the bootloader on the
 device was built with rollback support.
@@ -46,7 +59,8 @@ The setup page shows the firmware version and has *Check for updates*. With *Ins
 automatically* off, the face only reports a new release there, and the button installs it.
 
 To publish a release, raise `version` in `firmware/Cargo.toml`, commit, and run `scripts/release.sh`
-(needs the `gh` CLI). It builds the firmware, saves the app image and creates the release `v<version>`.
+(needs the `gh` CLI). It builds the firmware and creates the release `v<version>` with two files:
+`lensed-face-fw.bin` for updates over Wi-Fi and `lensed-face-full.bin` for the Mac flasher.
 The repository in `firmware/src/ota.rs` (`REPO`) is where faces look, so change it in a fork.
 
 ## First boot

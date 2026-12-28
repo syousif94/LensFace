@@ -4,3 +4,5 @@ firmware/.embuild/
 firmware/sdkconfig
 frames/
 .DS_Store
+flasher/build/
+xcuserdata/

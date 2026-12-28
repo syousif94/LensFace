@@ -1,7 +1,8 @@
 //! Firmware updates over Wi-Fi, from this project's GitHub releases.
 //!
-//! The newest release's tag (`v1.2.3`) is compared with the running version. When it is newer, the
-//! release's `lensed-face-fw.bin` is streamed into the other app partition, checked, and the face
+//! The highest version among the releases tagged `v1.2.3` that carry `lensed-face-fw.bin` is compared
+//! with the running version (other releases, such as the Mac flasher's, are passed over). When it is
+//! newer, that file is streamed into the other app partition, checked, and the face
 //! restarts into it. A look happens shortly after Wi-Fi connects and then twice a day.
 //!
 //! The work runs on a short-lived thread whose stack is in internal RAM, because it writes flash.
@@ -25,7 +26,7 @@ pub const REPO: &str = "syousif94/lensed-face";
 const ASSET: &str = "lensed-face-fw.bin";
 const AGENT: &str = concat!("lensed-face-fw/", env!("CARGO_PKG_VERSION"));
 const TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_JSON: usize = 256 * 1024;
+const MAX_JSON: usize = 512 * 1024;
 /// TLS and flash writes both run on this stack.
 const STACK: usize = 14 * 1024;
 /// After Wi-Fi connects, the time and place lookups and the banner go first.
@@ -69,7 +70,17 @@ pub struct Update {
 struct Release {
     tag_name: String,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     assets: Vec<Asset>,
+}
+
+impl Release {
+    fn asset(&self) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.name == ASSET)
+    }
 }
 
 #[derive(Deserialize)]
@@ -166,16 +177,12 @@ fn run(shared: &Shared, manual: bool) {
             return set(shared, Phase::Failed, Some(e.to_string()));
         }
     };
-    let Some(release) = release.filter(|r| newer(&r.tag_name)) else {
+    let Some((release, asset)) = release.as_ref().filter(|r| newer(&r.tag_name)).and_then(|r| Some((r, r.asset()?))) else {
         info!("firmware {} is the newest", env!("CARGO_PKG_VERSION"));
         return set(shared, Phase::Current, None);
     };
     let tag = release.tag_name.clone();
     shared.update.lock().unwrap().latest = Some(tag.clone());
-    let Some(asset) = release.assets.iter().find(|a| a.name == ASSET) else {
-        warn!("release {tag} has no {ASSET}");
-        return set(shared, Phase::Failed, Some(format!("Release {tag} has no {ASSET}")));
-    };
     if !may_install(shared, manual) {
         info!("firmware {tag} is available");
         return set(shared, Phase::Available, None);
@@ -212,10 +219,11 @@ fn connect() -> Result<EspHttpConnection> {
     })?)
 }
 
-/// The newest published release that isn't a pre-release, or `None` when there are none yet.
+/// The firmware release with the highest version, or `None` when there are none yet. Drafts and
+/// pre-releases don't count.
 fn latest() -> Result<Option<Release>> {
     let mut conn = connect()?;
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=20");
     conn.initiate_request(Method::Get, &url, &[("User-Agent", AGENT), ("Accept", "application/vnd.github+json")])?;
     conn.initiate_response()?;
     let status = conn.status();
@@ -232,7 +240,11 @@ fn latest() -> Result<Option<Release>> {
         body.extend_from_slice(&buf[..n]);
     }
     match status {
-        200 => Ok(Some(serde_json::from_slice(&body)?)),
+        200 => {
+            let all: Vec<Release> = serde_json::from_slice(&body)?;
+            let firmware = all.into_iter().filter(|r| !r.draft && !r.prerelease && r.asset().is_some());
+            Ok(firmware.filter_map(|r| Some((version(&r.tag_name)?, r))).max_by_key(|(v, _)| *v).map(|(_, r)| r))
+        }
         404 => Ok(None),
         403 | 429 => bail!("GitHub is limiting requests from this network; try again in an hour"),
         s => bail!("GitHub answered {s}"),
