@@ -17,6 +17,7 @@ pub mod gesture;
 pub mod lists;
 pub mod memory;
 pub mod menu;
+pub mod pager;
 pub mod planner;
 pub mod raster;
 pub mod scroll;

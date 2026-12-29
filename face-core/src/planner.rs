@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 use serde::{Deserialize, Serialize};
 
-use crate::clock::{countdown, parse_local};
+use crate::clock::{countdown, format_local, parse_local};
 use crate::config::Rgb;
 use crate::lists::Row;
 use crate::text::when;
@@ -68,6 +68,24 @@ pub struct Planner {
     notes: Vec<Note>,
     timers: Vec<Timer>,
     reminders: Vec<Reminder>,
+}
+
+/// A reminder as the HTTP API gives it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReminderInfo {
+    pub id: u32,
+    pub text: String,
+    /// Local date and time, like `2026-12-28T17:30`.
+    pub at: String,
+    /// It went off and nobody silenced it.
+    pub missed: bool,
+}
+
+/// The notes and reminders as the HTTP API gives them, in the order of the screen.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listing {
+    reminders: Vec<ReminderInfo>,
+    notes: Vec<Note>,
 }
 
 fn tidy(s: &str) -> String {
@@ -228,6 +246,16 @@ impl Planner {
         reminders.chain(notes).collect()
     }
 
+    /// Reminders by time, then notes with the newest first.
+    pub fn listing(&self) -> Listing {
+        let mut reminders: Vec<&Reminder> = self.reminders.iter().collect();
+        reminders.sort_by_key(|r| r.at);
+        Listing {
+            reminders: reminders.into_iter().map(|r| ReminderInfo { id: r.id, text: r.text.clone(), at: format_local(r.at), missed: r.rung }).collect(),
+            notes: self.notes.iter().rev().cloned().collect(),
+        }
+    }
+
     /// Everything, for the model's instructions. `offset` is seconds east of UTC.
     pub fn describe(&self, now: i64, offset: i32) -> String {
         let mut s = String::from("Notes, by id:");
@@ -316,6 +344,20 @@ mod tests {
         p.timer("start", None, "tea", Some(60), Some(NOW)).unwrap();
         let json = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<Planner>(&json).unwrap(), p);
+    }
+
+    #[test]
+    fn lists_notes_and_reminders_as_json() {
+        let mut p = Planner::default();
+        p.note("add", None, "Milk").unwrap();
+        p.note("add", None, "Eggs").unwrap();
+        p.reminder("add", None, "Bins", Some("2026-12-29T07:00"), Some(LOCAL)).unwrap();
+        p.reminder("add", None, "Call Sam", Some("2026-12-28T17:30"), Some(LOCAL)).unwrap();
+        p.due(NOW + 5400, ZONE);
+        assert_eq!(
+            serde_json::to_string(&p.listing()).unwrap(),
+            r#"{"reminders":[{"id":2,"text":"Call Sam","at":"2026-12-28T17:30","missed":true},{"id":1,"text":"Bins","at":"2026-12-29T07:00","missed":false}],"notes":[{"id":2,"text":"Eggs"},{"id":1,"text":"Milk"}]}"#
+        );
     }
 
     #[test]

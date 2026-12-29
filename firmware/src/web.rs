@@ -13,6 +13,7 @@
 //! | GET    | `/api/openrouter/models`    | `?kind=chat|stt|tts`                  |
 //! | POST   | `/api/openrouter/models`    | `{chat, stt, tts, voice}`             |
 //! | GET    | `/api/openrouter/voices`    | `?model=` (a text-to-speech model)    |
+//! | GET    | `/api/notes`                | → `{reminders, notes}`                |
 //! | POST   | `/api/update`               | look for newer firmware and install it |
 //! | POST   | `/api/reboot`               |                                       |
 
@@ -335,6 +336,12 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             Ok(v) => send_json(req, 200, &json!({"ok": true, "voices": v})),
             Err(e) => fail(req, 502, e),
         }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/notes", Method::Get, move |req| -> Result<()> {
+        let listing = s.settings.lock().unwrap().planner.listing();
+        send_json(req, 200, &listing)
     })?;
 
     let s = shared.clone();

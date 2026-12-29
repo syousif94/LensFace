@@ -94,9 +94,10 @@ The menu has large buttons on pages that follow your finger; swipe sideways to t
 shows the battery level, power source and voltage (the board has no current sensor, so not the draw), and
 the Wi-Fi address. Tap *Background* to step through the background colours; the choice is saved.
 
-Hold a finger on the face to see your notes and reminders. While a timer runs, an orange pill under the
-clock counts down the one that ends first; tap it for the list of timers. Both lists scroll, and the cross
-on a card removes it.
+Hold a finger on the face to see your notes and reminders, one to a page; swipe sideways to turn them.
+While a timer runs, an orange pill under the clock counts down the one that ends first; tap it for the
+list of timers, which scrolls. The cross on a card removes it. The setup page lists the notes and reminders
+too, and `GET /api/notes` gives them as JSON.
 
 The green power LED is off, and blinks slowly when the battery is below 10%.
 
@@ -146,6 +147,7 @@ Audio is not stored on the device.
 | POST | `/api/openrouter/key` | `{key}` (empty removes it) |
 | GET / POST | `/api/openrouter/models` | `?kind=chat\|stt\|tts` / `{chat, stt, tts, voice}` |
 | GET | `/api/openrouter/voices` | `?model=` → `{voices}` |
+| GET | `/api/notes` | → `{reminders:[{id, text, at, missed}], notes:[{id, text}]}`; `at` is local, like `2026-12-28T17:30` |
 | POST | `/api/update` | look for a newer release and install it |
 | POST | `/api/reboot` | |
 

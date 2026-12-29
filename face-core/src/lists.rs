@@ -1,4 +1,4 @@
-//! Full-screen scrolling list of cards, used for the timers and for the notes and reminders.
+//! Full-screen scrolling list of cards, used for the timers.
 
 use alloc::string::String;
 use alloc::vec::Vec;

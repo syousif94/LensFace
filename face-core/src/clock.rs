@@ -62,6 +62,13 @@ pub fn parse_local(s: &str) -> Option<i64> {
     (civil(n).2 == day as u8).then_some(n * 86_400 + h * 3600 + m * 60)
 }
 
+/// The reverse of [`parse_local`], to the minute.
+pub fn format_local(secs: i64) -> String {
+    let (year, month, day) = civil(secs.div_euclid(86_400));
+    let m = secs.rem_euclid(86_400) / 60;
+    format!("{year}-{month:02}-{day:02}T{:02}:{:02}", m / 60, m % 60)
+}
+
 /// Unix time as the chip's second, minute, hour, weekday, day, month and year registers.
 pub fn to_registers(unix: i64) -> [u8; 7] {
     let bcd = |v: u8| (v / 10) << 4 | v % 10;
@@ -117,6 +124,8 @@ mod tests {
     fn local_times_are_parsed() {
         assert_eq!(parse_local("2026-12-28T16:00"), Some(1_798_502_400 - 28_800));
         assert_eq!(parse_local(" 2026-12-28 16:00:30 "), Some(1_798_502_400 - 28_800));
+        assert_eq!(format_local(1_798_502_400 - 28_800 + 59), "2026-12-28T16:00");
+        assert_eq!(parse_local(&format_local(1_709_251_140)), Some(1_709_251_140));
         for s in ["", "16:00", "2026-12-28", "2026-02-30T10:00", "2026-13-01T10:00", "2026-12-28T24:00", "2026-12-28T16:00Z"] {
             assert_eq!(parse_local(s), None, "{s}");
         }

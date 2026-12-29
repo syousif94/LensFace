@@ -34,6 +34,7 @@ use esp_idf_svc::sntp::{EspSntp, SntpConf};
 use face_core::clock::minute_of_day;
 use face_core::gesture::{Ev, Gesture};
 use face_core::lists::ListUi;
+use face_core::pager::PagerUi;
 use face_core::menu::{next_background, Menu, MenuInfo, MenuItem};
 use face_core::planner::Due;
 use face_core::raster::Raster;
@@ -333,6 +334,7 @@ fn render_loop(
     let mut ring: Option<Ring> = None;
     let chime = chime();
     let mut list = ListUi::new();
+    let mut pager = PagerUi::new();
     let booted = Instant::now();
     let mut asleep = false;
     let mut frame = Frame::new(display::W, display::H); // ~650 KB, lands in PSRAM
@@ -624,7 +626,8 @@ fn render_loop(
                 }
             }
             Screen::Timers | Screen::Notes => {
-                if let Some(key) = list.on_event(ev) {
+                let removed = if screen == Screen::Notes { pager.on_event(ev) } else { list.on_event(ev) };
+                if let Some(key) = removed {
                     shared.settings.lock().unwrap().planner.remove(key);
                     shared.net_cmd(NetCmd::SavePlanner);
                 }
@@ -657,7 +660,7 @@ fn render_loop(
                     }
                 }
                 Ev::HoldStart { .. } => {
-                    list.open("Notes & reminders", ["Nothing here yet.", "Ask me to note something."], false);
+                    pager.open("Notes & reminders", ["Nothing here yet.", "Ask me to note something."]);
                     screen = Screen::Notes;
                 }
                 _ => {}
@@ -678,17 +681,17 @@ fn render_loop(
                 menu.update(dt);
                 menu.render(&mut frame, &mut ui_raster)
             }
-            Screen::Timers | Screen::Notes => {
-                let rows = {
-                    let s = shared.settings.lock().unwrap();
-                    match screen {
-                        Screen::Timers => now.map_or(Vec::new(), |t| s.planner.timer_rows(t)),
-                        _ => s.planner.note_rows(now.unwrap_or(0) + zone.unwrap_or(0) as i64),
-                    }
-                };
+            Screen::Timers => {
+                let rows = now.map_or(Vec::new(), |t| shared.settings.lock().unwrap().planner.timer_rows(t));
                 list.set_rows(rows);
                 list.update(dt);
                 list.render(&mut frame, &mut ui_raster)
+            }
+            Screen::Notes => {
+                let rows = shared.settings.lock().unwrap().planner.note_rows(now.unwrap_or(0) + zone.unwrap_or(0) as i64);
+                pager.set_rows(rows);
+                pager.update(dt);
+                pager.render(&mut frame, &mut ui_raster)
             }
             Screen::Face => {
                 face.update(dt, angles);

@@ -204,13 +204,17 @@ fn main() {
             p.timer("start", None, label, Some(secs), Some(now)).unwrap();
         }
         p.due(now + 5400, 0);
-        let mut list = ListUi::new();
-        list.open("Notes & reminders", ["Nothing here yet.", "Ask me to note something."], false);
-        list.render(&mut frame, &mut ras);
+        let mut pager = face_core::pager::PagerUi::new();
+        pager.open("Notes & reminders", ["Nothing here yet.", "Ask me to note something."]);
+        pager.render(&mut frame, &mut ras);
         save(&frame, &out.join("56_notes_empty.png"));
-        list.set_rows(p.note_rows(now));
-        list.render(&mut frame, &mut ras);
+        pager.set_rows(p.note_rows(now));
+        pager.render(&mut frame, &mut ras);
         save(&frame, &out.join("57_notes.png"));
+        pager.on_event(Ev::Drag { x0: 300.0, y0: 233.0, dx: -180.0, dy: 0.0 });
+        pager.render(&mut frame, &mut ras);
+        save(&frame, &out.join("57_notes_swiping.png"));
+        let mut list = ListUi::new();
         list.open("Timers", ["No timers running.", ""], true);
         list.set_rows(p.timer_rows(now));
         list.on_event(Ev::Drag { x0: 233.0, y0: 300.0, dx: 0.0, dy: -50.0 });
