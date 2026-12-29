@@ -1,6 +1,6 @@
 [package]
 name = "lensface-fw"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Lensed robot face firmware for the M5Stack StopWatch (ESP32-S3, 1.75\" 466x466 CO5300 AMOLED)"
 license = "MIT"

@@ -214,6 +214,20 @@ fn main() {
         pager.on_event(Ev::Drag { x0: 300.0, y0: 233.0, dx: -180.0, dy: 0.0 });
         pager.render(&mut frame, &mut ras);
         save(&frame, &out.join("57_notes_swiping.png"));
+        pager.open("Notes & reminders", ["", ""]);
+        p.note("add", None, "Packing list for the lake: tent, both sleeping bags, the stove and gas, head torches, rain jackets, the big water bottle, coffee, and the charger for the camera").unwrap();
+        pager.set_rows(p.note_rows(now));
+        for _ in 0..2 {
+            pager.on_event(Ev::Drag { x0: 300.0, y0: 233.0, dx: -466.0, dy: 0.0 });
+        }
+        pager.on_event(Ev::Release { vx: 0.0, vy: 0.0 });
+        pager.update(10.0);
+        for _ in 0..40 {
+            pager.update(0.1);
+        }
+        pager.on_event(Ev::Drag { x0: 200.0, y0: 300.0, dx: 0.0, dy: -70.0 });
+        pager.render(&mut frame, &mut ras);
+        save(&frame, &out.join("57_notes_scrolled.png"));
         let mut list = ListUi::new();
         list.open("Timers", ["No timers running.", ""], true);
         list.set_rows(p.timer_rows(now));

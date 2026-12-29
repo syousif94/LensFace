@@ -1,4 +1,5 @@
 //! Full-screen cards that follow the finger sideways, one to a page, used for the notes and reminders.
+//! A card with more text than fits scrolls up and down.
 
 use alloc::format;
 use alloc::string::String;
@@ -12,7 +13,8 @@ use crate::face::circ;
 use crate::gesture::Ev;
 use crate::lists::Row;
 use crate::planner::Key;
-use crate::raster::{Frame, Paint, Raster, Rows};
+use crate::raster::{clip_convex, Frame, Paint, Raster, Rows};
+use crate::scroll::Scroll;
 use crate::ui::{capsule, fit, rrect, text, wrap};
 
 const DIM: Rgb = Rgb(142, 142, 147);
@@ -23,8 +25,10 @@ const TOP: f32 = 98.0;
 const CARD_W: f32 = 330.0;
 const CARD_H: f32 = 264.0;
 const PAD: f32 = 16.0;
-const LINE: f32 = 23.0;
-const SUB_LINE: f32 = 22.0;
+const LINE: f32 = 29.0;
+const SUB_LINE: f32 = 24.0;
+/// Height of the text a card shows at once.
+const INNER: f32 = CARD_H - 2.0 * PAD;
 /// Width of the remove button at the right of each card.
 const REMOVE_W: f32 = 72.0;
 const TEXT_W: f32 = CARD_W - PAD - 4.0 - REMOVE_W;
@@ -32,13 +36,15 @@ const DOTS_Y: f32 = 388.0;
 /// With more pages than this, a count stands in for the dots.
 const MAX_DOTS: usize = 9;
 /// Rows that move with the pages.
-const BAND: (usize, usize) = (TOP as usize - 2, DOTS_Y as usize + 8);
+const BAND: (usize, usize) = ((TOP - PAD) as usize, DOTS_Y as usize + 8);
 /// Finger speed (px/s) that turns the page however far it was dragged.
 const FLICK: f32 = 250.0;
 
 struct Card {
     lines: Vec<String>,
     sub: String,
+    /// Height of the text.
+    body: f32,
 }
 
 #[derive(Default)]
@@ -51,17 +57,22 @@ pub struct PagerUi {
     page: usize,
     x: f32,
     drag: bool,
+    /// Whether the drag under way scrolls the card instead of turning the page.
+    vertical: Option<bool>,
+    /// How far the card on `scroll_page` is scrolled; the others are at their top.
+    scroll: Scroll,
+    scroll_page: usize,
     dirty: bool,
     /// The title and footer need drawing too.
     full: bool,
 }
 
 fn row_font() -> FontRenderer {
-    FontRenderer::new::<fonts::u8g2_font_helvR14_tf>().with_ignore_unknown_chars(true)
+    FontRenderer::new::<fonts::u8g2_font_helvR18_tf>().with_ignore_unknown_chars(true)
 }
 
 fn sub_font() -> FontRenderer {
-    FontRenderer::new::<fonts::u8g2_font_helvR12_tf>().with_ignore_unknown_chars(true)
+    FontRenderer::new::<fonts::u8g2_font_helvR14_tf>().with_ignore_unknown_chars(true)
 }
 
 impl PagerUi {
@@ -83,15 +94,15 @@ impl PagerUi {
             .iter()
             .map(|r| {
                 let sub = if r.sub.is_empty() { String::new() } else { fit(&sub_font(), &r.sub, TEXT_W) };
-                let max = ((CARD_H - 2.0 * PAD - if sub.is_empty() { 0.0 } else { SUB_LINE }) / LINE) as usize;
-                let mut lines = wrap(&font, &r.text, TEXT_W);
-                if lines.len() > max {
-                    let rest = lines.split_off(max - 1).join(" ");
-                    lines.push(fit(&font, &rest, TEXT_W));
-                }
-                Card { lines, sub }
+                let lines = wrap(&font, &r.text, TEXT_W);
+                let body = lines.len() as f32 * LINE + if sub.is_empty() { 0.0 } else { SUB_LINE };
+                Card { lines, sub, body }
             })
             .collect();
+        // another card may have moved onto the scrolled page
+        if rows.get(self.scroll_page).map(|r| r.key) != self.rows.get(self.scroll_page).map(|r| r.key) {
+            self.scroll = Scroll::default();
+        }
         self.rows = rows;
         self.page = self.page.min(self.last());
         self.dirty = true;
@@ -101,9 +112,22 @@ impl PagerUi {
         self.rows.len().saturating_sub(1)
     }
 
+    /// The furthest the scrolled card goes.
+    fn min(&self) -> f32 {
+        -self.cards.get(self.scroll_page).map_or(0.0, |c| c.body - INNER).max(0.0)
+    }
+
     /// Follows swipes, and returns the row whose remove button was tapped.
     pub fn on_event(&mut self, ev: Ev) -> Option<Key> {
+        let min = self.min();
         match ev {
+            // a drag keeps the direction it set off in
+            Ev::Drag { dx, dy, .. } if *self.vertical.get_or_insert(fabsf(dy) > fabsf(dx) && self.scroll_page == self.page && min < 0.0) => {
+                self.dirty |= self.scroll.on_event(ev, min);
+            }
+            Ev::Release { .. } if self.vertical.take() == Some(true) => {
+                self.scroll.on_event(ev, min);
+            }
             Ev::Drag { dx, .. } => {
                 self.drag = true;
                 let past_end = self.x < 0.0 || self.x > self.last() as f32 * PAGE_W;
@@ -131,15 +155,22 @@ impl PagerUi {
 
     /// Settle on the page after a swipe.
     pub fn update(&mut self, dt: f32) {
+        let dt = dt.clamp(0.0, 0.1);
         let to = self.page as f32 * PAGE_W;
-        if self.drag || self.x == to {
-            return;
+        if !self.drag && self.x != to {
+            self.x += (to - self.x) * (1.0 - expf(-dt * 14.0));
+            if fabsf(to - self.x) < 1.0 {
+                self.x = to;
+            }
+            self.dirty = true;
         }
-        self.x += (to - self.x) * (1.0 - expf(-dt.clamp(0.0, 0.1) * 14.0));
-        if fabsf(to - self.x) < 1.0 {
-            self.x = to;
+        // the card that was left goes back to its top once it is out of sight
+        if self.x == to && self.scroll_page != self.page {
+            self.scroll = Scroll::default();
+            self.scroll_page = self.page;
         }
-        self.dirty = true;
+        let min = self.min();
+        self.dirty |= self.scroll.update(dt, min);
     }
 
     pub fn render(&mut self, f: &mut Frame, ras: &mut Raster) -> Rows {
@@ -164,15 +195,30 @@ impl PagerUi {
             if fabsf(pc - c) >= PAGE_W {
                 continue;
             }
-            let left = pc - CARD_W / 2.0;
-            ras.fill(f, &rrect(left, TOP, CARD_W, CARD_H, 28.0), Paint::Over(CARD, 1.0));
-            let body = card.lines.len() as f32 * LINE + if card.sub.is_empty() { 0.0 } else { SUB_LINE };
-            let mut y = TOP + (CARD_H - body) / 2.0;
+            let (left, right, bottom) = (pc - CARD_W / 2.0, pc + CARD_W / 2.0, TOP + CARD_H);
+            let shape = rrect(left, TOP, CARD_W, CARD_H, 28.0);
+            let strip = |y0: f32, y1: f32| [(left, y0), (right, y0), (right, y1), (left, y1)];
+            ras.fill(f, &clip_convex(&shape, &strip(TOP + PAD, bottom - PAD)), Paint::Over(CARD, 1.0));
+            let scrolled = if page == self.scroll_page { roundf(self.scroll.y) } else { 0.0 };
+            let mut y = TOP + scrolled + if card.body > INNER { PAD } else { (CARD_H - card.body) / 2.0 };
+            // text whose middle is inside the card, with what sticks out covered by the card's ends
+            let inside = |y: f32| (TOP + 2.0..bottom - 2.0).contains(&y);
             for l in &card.lines {
-                text(f, &row, l, left + PAD + 4.0, y + LINE / 2.0, Vp::Center, Ha::Left, Rgb::WHITE, 1.0);
+                if inside(y + LINE / 2.0) {
+                    text(f, &row, l, left + PAD + 4.0, y + LINE / 2.0, Vp::Center, Ha::Left, Rgb::WHITE, 1.0);
+                }
                 y += LINE;
             }
-            text(f, &sub, &card.sub, left + PAD + 4.0, y + SUB_LINE / 2.0, Vp::Center, Ha::Left, r.tint, 1.0);
+            if inside(y + SUB_LINE / 2.0) {
+                text(f, &sub, &card.sub, left + PAD + 4.0, y + SUB_LINE / 2.0, Vp::Center, Ha::Left, r.tint, 1.0);
+            }
+            for (y0, y1) in [(TOP - PAD, TOP), (bottom, bottom + PAD)] {
+                ras.fill(f, &strip(y0, y1), Paint::Over(Rgb::BLACK, 1.0));
+            }
+            for (y0, y1) in [(TOP, TOP + PAD), (bottom - PAD, bottom)] {
+                ras.fill(f, &strip(y0, y1), Paint::Over(Rgb::BLACK, 1.0));
+                ras.fill(f, &clip_convex(&shape, &strip(y0, y1)), Paint::Over(CARD, 1.0));
+            }
             let (x, y) = (left + CARD_W - REMOVE_W / 2.0, TOP + CARD_H / 2.0);
             for d in [-8.0, 8.0] {
                 ras.fill(f, &capsule((x - 8.0, y - d), (x + 8.0, y + d), 3.0), Paint::Over(DIM, 1.0));
@@ -259,14 +305,32 @@ mod tests {
     }
 
     #[test]
-    fn long_text_stays_inside_the_card() {
+    fn long_text_scrolls_inside_the_card() {
         let mut p = PagerUi::new();
         p.open("Notes", ["", ""]);
-        let text = "Wonderfully wide words ".repeat(20);
-        p.set_rows(alloc::vec![Row { key: Key::Reminder(1), text, sub: "Today 5:30 PM".into(), tint: DIM }]);
-        let card = &p.cards[0];
-        assert!(card.lines.len() as f32 * LINE + SUB_LINE <= CARD_H - 2.0 * PAD);
-        assert!(card.lines.last().unwrap().ends_with("..."));
+        let long = Row { key: Key::Reminder(1), text: "Wonderfully wide words ".repeat(8), sub: "Today 5:30 PM".into(), tint: DIM };
+        p.set_rows(alloc::vec![long, rows(1).remove(0)]);
+        let min = p.min();
+        assert!(min < 0.0);
+        // up and down scrolls the card and leaves the page alone
+        p.on_event(Ev::Drag { x0: 200.0, y0: 300.0, dx: 6.0, dy: -100.0 });
+        p.on_event(Ev::Drag { x0: 200.0, y0: 300.0, dx: -30.0, dy: -20.0 });
+        assert_eq!((p.x, p.scroll.y), (0.0, -120.0));
+        let (mut f, mut ras) = (Frame::new(466, 466), Raster::new());
+        p.render(&mut f, &mut ras);
+        for y in [TOP as usize - 1, (TOP + CARD_H) as usize] {
+            assert!(f.px[y * 466..(y + 1) * 466].iter().all(|px| *px == [0; 3]), "text outside the card at row {y}");
+        }
+        p.on_event(Ev::Release { vx: 0.0, vy: -4000.0 });
+        for _ in 0..200 {
+            p.update(1.0 / 30.0);
+        }
+        assert!(fabsf(p.scroll.y - min) < 1.0, "settled at {}", p.scroll.y);
+        // sideways still turns the page, and the card left behind goes back to its top
+        swipe(&mut p, -40.0, -900.0);
+        assert_eq!((p.page, p.scroll.y, p.min()), (1, 0.0, 0.0));
+        p.on_event(Ev::Drag { x0: 200.0, y0: 300.0, dx: 0.0, dy: -100.0 });
+        assert_eq!(p.scroll.y, 0.0);
     }
 
     #[test]

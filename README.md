@@ -94,7 +94,7 @@ The menu has large buttons on pages that follow your finger; swipe sideways to t
 shows the battery level, power source and voltage (the board has no current sensor, so not the draw), and
 the Wi-Fi address. Tap *Background* to step through the background colours; the choice is saved.
 
-Hold a finger on the face to see your notes and reminders, one to a page; swipe sideways to turn them.
+Hold a finger on the face to see your notes and reminders, one to a page; swipe sideways to turn them, and up or down when a long one runs past its card.
 While a timer runs, an orange pill under the clock counts down the one that ends first; tap it for the
 list of timers, which scrolls. The cross on a card removes it. The setup page lists the notes and reminders
 too, and `GET /api/notes` gives them as JSON.
