@@ -7,133 +7,179 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		7E4BD681E5ADEDCD356B1049 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9BA6814C93EA32A93619CAA4 /* Assets.xcassets */; };
-		AFE289F4903B72E00AF75A38 /* ESP32S3Flasher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 358205A89DD800AB76994D23 /* ESP32S3Flasher.swift */; };
-		C6FEA2EEC153F017816AE056 /* FlasherModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A4332E046DE4E22B62F1708 /* FlasherModel.swift */; };
-		CA831273F72BD3CAAF9C43E4 /* FlasherApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954D128D70AA9BF73CDF054A /* FlasherApp.swift */; };
-		EEE038724F5BD0D9D77C04E0 /* FirmwareReleases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 646C98575F6399FE34D86A98 /* FirmwareReleases.swift */; };
+		0D24F39BF4CB5C1B9F5EC641 /* FirmwareReleases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 275B0A6B52C4AAC616230297 /* FirmwareReleases.swift */; };
+		3D1F156E8D301C0AF11B48F8 /* ESP32S3Flasher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C928BB9A49FDC1E91E9A76C /* ESP32S3Flasher.swift */; };
+		3F3F24F1F1710A5D921EDE2D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 243124D181985876B7DC3572 /* Assets.xcassets */; };
+		9F149B2EEDC8D8882772B832 /* FlasherApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 081E6DFE424AF7005986274B /* FlasherApp.swift */; };
+		E1CFE0FE144D44BBC35BF931 /* FlasherModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286B80F1FB0855F3F898E96B /* FlasherModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		1A4332E046DE4E22B62F1708 /* FlasherModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlasherModel.swift; sourceTree = "<group>"; };
-		358205A89DD800AB76994D23 /* ESP32S3Flasher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ESP32S3Flasher.swift; sourceTree = "<group>"; };
-		646C98575F6399FE34D86A98 /* FirmwareReleases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirmwareReleases.swift; sourceTree = "<group>"; };
-		954D128D70AA9BF73CDF054A /* FlasherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlasherApp.swift; sourceTree = "<group>"; };
-		9BA6814C93EA32A93619CAA4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		E43181FF33D172F92383CB1D /* LensedFaceFlasher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LensedFaceFlasher.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		081E6DFE424AF7005986274B /* FlasherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlasherApp.swift; sourceTree = "<group>"; };
+		0C928BB9A49FDC1E91E9A76C /* ESP32S3Flasher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ESP32S3Flasher.swift; sourceTree = "<group>"; };
+		243124D181985876B7DC3572 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		275B0A6B52C4AAC616230297 /* FirmwareReleases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirmwareReleases.swift; sourceTree = "<group>"; };
+		286B80F1FB0855F3F898E96B /* FlasherModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlasherModel.swift; sourceTree = "<group>"; };
+		F2DD2B7CB6DF79F0FA9A04AA /* LensFlash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LensFlash.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
-		28F8B0235403B75E4E9A2179 /* Products */ = {
+		6CB9A91696EC3646F4A24ED4 = {
 			isa = PBXGroup;
 			children = (
-				E43181FF33D172F92383CB1D /* LensedFaceFlasher.app */,
+				243124D181985876B7DC3572 /* Assets.xcassets */,
+				C6B0FB13944E01FC76886D36 /* Sources */,
+				7CEB67B4C6C5EA6B410634D1 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7CEB67B4C6C5EA6B410634D1 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F2DD2B7CB6DF79F0FA9A04AA /* LensFlash.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
-		87DE479FF13C1CEC9574FBDF /* Sources */ = {
+		C6B0FB13944E01FC76886D36 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				358205A89DD800AB76994D23 /* ESP32S3Flasher.swift */,
-				646C98575F6399FE34D86A98 /* FirmwareReleases.swift */,
-				954D128D70AA9BF73CDF054A /* FlasherApp.swift */,
-				1A4332E046DE4E22B62F1708 /* FlasherModel.swift */,
+				0C928BB9A49FDC1E91E9A76C /* ESP32S3Flasher.swift */,
+				275B0A6B52C4AAC616230297 /* FirmwareReleases.swift */,
+				081E6DFE424AF7005986274B /* FlasherApp.swift */,
+				286B80F1FB0855F3F898E96B /* FlasherModel.swift */,
 			);
 			path = Sources;
-			sourceTree = "<group>";
-		};
-		F6E05A975839458FD368FDDD = {
-			isa = PBXGroup;
-			children = (
-				9BA6814C93EA32A93619CAA4 /* Assets.xcassets */,
-				87DE479FF13C1CEC9574FBDF /* Sources */,
-				28F8B0235403B75E4E9A2179 /* Products */,
-			);
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		40713176D8FBD22306B5B6D3 /* LensedFaceFlasher */ = {
+		B4900F93E09023C3DB3785A7 /* LensFlash */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 767625D54AE40B1C46C83156 /* Build configuration list for PBXNativeTarget "LensedFaceFlasher" */;
+			buildConfigurationList = 7CF78BF3DCC282C76DF874CC /* Build configuration list for PBXNativeTarget "LensFlash" */;
 			buildPhases = (
-				411FB91F16F8B69723550E13 /* Sources */,
-				42836F6722A17BE2F3603235 /* Resources */,
+				3E3CACCF1EB2BD031E60E236 /* Sources */,
+				86C8DDEFC42A297BC346F0A2 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
-			name = LensedFaceFlasher;
+			name = LensFlash;
 			packageProductDependencies = (
 			);
-			productName = LensedFaceFlasher;
-			productReference = E43181FF33D172F92383CB1D /* LensedFaceFlasher.app */;
+			productName = LensFlash;
+			productReference = F2DD2B7CB6DF79F0FA9A04AA /* LensFlash.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		89DC6BC8A17A89BC28D55053 /* Project object */ = {
+		B0AE9E1B1C164741C008669E /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
-					40713176D8FBD22306B5B6D3 = {
+					B4900F93E09023C3DB3785A7 = {
 						DevelopmentTeam = 5E7D5R7C83;
 						ProvisioningStyle = Automatic;
 					};
 				};
 			};
-			buildConfigurationList = A091610C9896B21CF68B3182 /* Build configuration list for PBXProject "LensedFaceFlasher" */;
+			buildConfigurationList = 23CF25282473DCBF1B154BD9 /* Build configuration list for PBXProject "LensFlash" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
 				en,
 			);
-			mainGroup = F6E05A975839458FD368FDDD;
+			mainGroup = 6CB9A91696EC3646F4A24ED4;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = 28F8B0235403B75E4E9A2179 /* Products */;
+			productRefGroup = 7CEB67B4C6C5EA6B410634D1 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				40713176D8FBD22306B5B6D3 /* LensedFaceFlasher */,
+				B4900F93E09023C3DB3785A7 /* LensFlash */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		42836F6722A17BE2F3603235 /* Resources */ = {
+		86C8DDEFC42A297BC346F0A2 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7E4BD681E5ADEDCD356B1049 /* Assets.xcassets in Resources */,
+				3F3F24F1F1710A5D921EDE2D /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		411FB91F16F8B69723550E13 /* Sources */ = {
+		3E3CACCF1EB2BD031E60E236 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AFE289F4903B72E00AF75A38 /* ESP32S3Flasher.swift in Sources */,
-				EEE038724F5BD0D9D77C04E0 /* FirmwareReleases.swift in Sources */,
-				CA831273F72BD3CAAF9C43E4 /* FlasherApp.swift in Sources */,
-				C6FEA2EEC153F017816AE056 /* FlasherModel.swift in Sources */,
+				3D1F156E8D301C0AF11B48F8 /* ESP32S3Flasher.swift in Sources */,
+				0D24F39BF4CB5C1B9F5EC641 /* FirmwareReleases.swift in Sources */,
+				9F149B2EEDC8D8882772B832 /* FlasherApp.swift in Sources */,
+				E1CFE0FE144D44BBC35BF931 /* FlasherModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		4E48F63ACE11F6C6890D50D6 /* Debug */ = {
+		47279F894521C2FAC828A3B2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = LensFlash;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.syousif.LensFlash;
+				PRODUCT_NAME = LensFlash;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		9F8C68B2662BE7B23767CF71 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = LensFlash;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.syousif.LensFlash;
+				PRODUCT_NAME = LensFlash;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		BF7088E4BD51E91C50FDB81D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -197,7 +243,7 @@
 			};
 			name = Debug;
 		};
-		6E9E5AC09C3EEAA6DC18B26F /* Release */ = {
+		EC020064AA43CF62252822B8 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -254,74 +300,28 @@
 			};
 			name = Release;
 		};
-		A44DC4C38608F44CB631D394 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Lensed Face Flasher";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.syousif.LensedFaceFlasher;
-				PRODUCT_NAME = "Lensed Face Flasher";
-				SDKROOT = macosx;
-			};
-			name = Release;
-		};
-		DDF42FD25BBA534B72AC5CD0 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Lensed Face Flasher";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.syousif.LensedFaceFlasher;
-				PRODUCT_NAME = "Lensed Face Flasher";
-				SDKROOT = macosx;
-			};
-			name = Debug;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		767625D54AE40B1C46C83156 /* Build configuration list for PBXNativeTarget "LensedFaceFlasher" */ = {
+		23CF25282473DCBF1B154BD9 /* Build configuration list for PBXProject "LensFlash" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				DDF42FD25BBA534B72AC5CD0 /* Debug */,
-				A44DC4C38608F44CB631D394 /* Release */,
+				BF7088E4BD51E91C50FDB81D /* Debug */,
+				EC020064AA43CF62252822B8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		A091610C9896B21CF68B3182 /* Build configuration list for PBXProject "LensedFaceFlasher" */ = {
+		7CF78BF3DCC282C76DF874CC /* Build configuration list for PBXNativeTarget "LensFlash" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				4E48F63ACE11F6C6890D50D6 /* Debug */,
-				6E9E5AC09C3EEAA6DC18B26F /* Release */,
+				47279F894521C2FAC828A3B2 /* Debug */,
+				9F8C68B2662BE7B23767CF71 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = 89DC6BC8A17A89BC28D55053 /* Project object */;
+	rootObject = B0AE9E1B1C164741C008669E /* Project object */;
 }

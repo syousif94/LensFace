@@ -1,11 +1,11 @@
 import Foundation
 
-/// Firmware published as GitHub releases of the Lensed Face repository: any release tagged
-/// `v<version>` with the whole-flash image `lensed-face-full.bin` attached.
+/// Firmware published as GitHub releases of the LensFace repository: any release tagged
+/// `v<version>` with the whole-flash image `lensface-full.bin` attached.
 enum FirmwareReleases {
-    static let repository = "syousif94/lensed-face"
+    static let repository = "syousif94/LensFace"
     static let listURL = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=30")!
-    static let fileName = "lensed-face-full.bin"
+    static let fileName = "lensface-full.bin"
     /// Downloads are only taken from the repository's own release files.
     static let downloadPrefix = "https://github.com/\(repository)/releases/download/"
 
@@ -53,8 +53,8 @@ enum FirmwareReleases {
     /// Where a downloaded release is kept, so it is fetched once.
     static func cachedFile(for release: Release) -> URL {
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LensedFaceFlasher", isDirectory: true)
-        return folder.appendingPathComponent("lensed-face-full-\(release.version).bin")
+            .appendingPathComponent("LensFlash", isDirectory: true)
+        return folder.appendingPathComponent("lensface-full-\(release.version).bin")
     }
 
     static func isDownloaded(_ release: Release) -> Bool {

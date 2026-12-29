@@ -80,7 +80,7 @@ final class FlasherModel: ObservableObject {
 
     var sourceName: String {
         switch source {
-        case .release(let release): "Lensed Face \(release.version)"
+        case .release(let release): "LensFace \(release.version)"
         case .file(let url): url.lastPathComponent
         case nil: "firmware"
         }

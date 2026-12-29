@@ -55,7 +55,7 @@ fn incremental_equals_full() {
 #[test]
 fn config_roundtrips_web_json() {
     // keys exactly as the web page sends them, including preview-only keys the device ignores
-    let json = r##"{"app":"lensed-face","version":1,"gain":0.6,"k":2,"ovSpin":false,"cEye":"#7cf0ff",
+    let json = r##"{"app":"lensface","version":1,"gain":0.6,"k":2,"ovSpin":false,"cEye":"#7cf0ff",
         "res":"466","wobble":true,"expr":"tired","lstyle":"wave","imuFlipP":true}"##;
     let c: FaceConfig = serde_json::from_str(json).unwrap();
     assert_eq!(c.gain, 0.6);

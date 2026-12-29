@@ -1,0 +1,4 @@
+# Lets the person at the computer use an ESP32-S3's built-in USB serial port (a LensFace)
+# without being in the dialout or uucp group.
+#   sudo cp 70-lensface.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0660", TAG+="uaccess"

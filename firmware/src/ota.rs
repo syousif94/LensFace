@@ -1,6 +1,6 @@
 //! Firmware updates over Wi-Fi, from this project's GitHub releases.
 //!
-//! The highest version among the releases tagged `v1.2.3` that carry `lensed-face-fw.bin` is compared
+//! The highest version among the releases tagged `v1.2.3` that carry `lensface-fw.bin` is compared
 //! with the running version (other releases, such as the Mac flasher's, are passed over). When it is
 //! newer, that file is streamed into the other app partition, checked, and the face
 //! restarts into it. A look happens shortly after Wi-Fi connects and then twice a day.
@@ -21,10 +21,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The GitHub repository whose releases carry the firmware.
-pub const REPO: &str = "syousif94/lensed-face";
+pub const REPO: &str = "syousif94/LensFace";
 /// The release file that is flashed: the app image, as `espflash save-image` writes it.
-const ASSET: &str = "lensed-face-fw.bin";
-const AGENT: &str = concat!("lensed-face-fw/", env!("CARGO_PKG_VERSION"));
+const ASSET: &str = "lensface-fw.bin";
+const AGENT: &str = concat!("lensface-fw/", env!("CARGO_PKG_VERSION"));
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_JSON: usize = 512 * 1024;
 /// TLS and flash writes both run on this stack.

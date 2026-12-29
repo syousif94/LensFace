@@ -1,13 +1,13 @@
 [package]
-name = "lensed-face-fw"
-version = "0.2.0"
+name = "lensface-fw"
+version = "0.2.1"
 edition = "2021"
 description = "Lensed robot face firmware for the M5Stack StopWatch (ESP32-S3, 1.75\" 466x466 CO5300 AMOLED)"
 license = "MIT"
 rust-version = "1.82"
 
 [[bin]]
-name = "lensed-face-fw"
+name = "lensface-fw"
 harness = false # no test harness on the device
 
 [profile.release]

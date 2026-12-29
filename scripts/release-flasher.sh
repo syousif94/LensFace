@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Builds Lensed Face Flasher for Mac through SelfStore (Developer ID, notarized) and publishes it as a GitHub release.
+# Builds LensFlash for Mac through SelfStore (Developer ID, notarized) and publishes it as a GitHub release.
 #
 #   scripts/release-flasher.sh ["Release notes"]
 #
 # Steps:
 #   1. Build the app in the SelfStore running on this Mac: archive, Developer ID signing, notarization, .dmg + .zip.
 #   2. Check the result: stapled, accepted by Gatekeeper, the build it says it is.
-#   3. Push the branch and release LensedFaceFlasher-<version>.dmg / .zip on GitHub (tag flasher-v<version>-<build>).
+#   3. Push the branch and release LensFlash-<version>.dmg / .zip on GitHub (tag flasher-v<version>-<build>).
 #      The release is not marked as the latest, and its tag doesn't start with "v", so faces and the flasher
 #      itself keep reading firmware from the v<version> releases (scripts/release.sh).
 #
@@ -19,9 +19,9 @@ cd "${0:A:h}/.."
 ROOT=$PWD
 API=${SELFSTORE_URL:-http://localhost:8765}/api
 NOTES=${1:-}
-SCHEME=LensedFaceFlasher
-APP="Lensed Face Flasher"
-XCODEPROJ=$ROOT/flasher/LensedFaceFlasher.xcodeproj
+SCHEME=LensFlash
+APP="LensFlash"
+XCODEPROJ=$ROOT/flasher/LensFlash.xcodeproj
 
 say() { print -P "%F{cyan}==>%f $*"; }
 die() { print -P "%F{red}error:%f $*" >&2; exit 1; }

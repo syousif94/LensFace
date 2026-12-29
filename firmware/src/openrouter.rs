@@ -114,8 +114,8 @@ pub fn get(url: &str, key: &str) -> Result<(u16, Vec<u8>)> {
     let auth = format!("Bearer {key}");
     let mut headers: Vec<(&str, &str)> = vec![
         ("Accept", "application/json"),
-        ("HTTP-Referer", "https://github.com/lensed-face"),
-        ("X-Title", "Lensed Face"),
+        ("HTTP-Referer", "https://github.com/syousif94/LensFace"),
+        ("X-Title", "LensFace"),
     ];
     if !key.is_empty() {
         headers.push(("Authorization", &auth));
@@ -218,8 +218,8 @@ impl Session {
             ("Authorization", self.auth.as_str()),
             ("Content-Type", content_type),
             ("Content-Length", len.as_str()),
-            ("HTTP-Referer", "https://github.com/lensed-face"),
-            ("X-Title", "Lensed Face"),
+            ("HTTP-Referer", "https://github.com/syousif94/LensFace"),
+            ("X-Title", "LensFace"),
         ];
         conn.initiate_request(Method::Post, &format!("{BASE}{path}"), &headers)?;
         for p in parts {
@@ -249,7 +249,7 @@ impl Session {
 
     /// Transcribe 16-bit mono PCM recorded at [`RATE`].
     pub fn transcribe(&mut self, model: &str, pcm: &[u8]) -> Result<String> {
-        const B: &str = "lensed-face-7d1c9a52e0";
+        const B: &str = "lensface-7d1c9a52e0";
         let head = format!(
             "--{B}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n\
              --{B}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n"

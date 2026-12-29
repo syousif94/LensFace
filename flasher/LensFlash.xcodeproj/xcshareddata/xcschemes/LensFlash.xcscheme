@@ -16,10 +16,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "40713176D8FBD22306B5B6D3"
-               BuildableName = "LensedFaceFlasher.app"
-               BlueprintName = "LensedFaceFlasher"
-               ReferencedContainer = "container:LensedFaceFlasher.xcodeproj">
+               BlueprintIdentifier = "B4900F93E09023C3DB3785A7"
+               BuildableName = "LensFlash.app"
+               BlueprintName = "LensFlash"
+               ReferencedContainer = "container:LensFlash.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -33,10 +33,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "40713176D8FBD22306B5B6D3"
-            BuildableName = "LensedFaceFlasher.app"
-            BlueprintName = "LensedFaceFlasher"
-            ReferencedContainer = "container:LensedFaceFlasher.xcodeproj">
+            BlueprintIdentifier = "B4900F93E09023C3DB3785A7"
+            BuildableName = "LensFlash.app"
+            BlueprintName = "LensFlash"
+            ReferencedContainer = "container:LensFlash.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -58,10 +58,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "40713176D8FBD22306B5B6D3"
-            BuildableName = "LensedFaceFlasher.app"
-            BlueprintName = "LensedFaceFlasher"
-            ReferencedContainer = "container:LensedFaceFlasher.xcodeproj">
+            BlueprintIdentifier = "B4900F93E09023C3DB3785A7"
+            BuildableName = "LensFlash.app"
+            BlueprintName = "LensFlash"
+            ReferencedContainer = "container:LensFlash.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <CommandLineArguments>
@@ -77,10 +77,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "40713176D8FBD22306B5B6D3"
-            BuildableName = "LensedFaceFlasher.app"
-            BlueprintName = "LensedFaceFlasher"
-            ReferencedContainer = "container:LensedFaceFlasher.xcodeproj">
+            BlueprintIdentifier = "B4900F93E09023C3DB3785A7"
+            BuildableName = "LensFlash.app"
+            BlueprintName = "LensFlash"
+            ReferencedContainer = "container:LensFlash.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
       <CommandLineArguments>

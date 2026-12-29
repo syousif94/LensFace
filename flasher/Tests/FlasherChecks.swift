@@ -4,8 +4,8 @@ import Foundation
 // Flashes an image into a pretend ESP32-S3: a pseudo-terminal whose other end answers the ROM
 // bootloader protocol the way the chip does.
 //
-//   xcrun swiftc -parse-as-library Sources/ESP32S3Flasher.swift Sources/FirmwareReleases.swift Tests/FlasherChecks.swift -o /tmp/lensed-flasher-checks
-//   /tmp/lensed-flasher-checks [lensed-face-full.bin]
+//   xcrun swiftc -parse-as-library Sources/ESP32S3Flasher.swift Sources/FirmwareReleases.swift Tests/FlasherChecks.swift -o /tmp/lensflash-checks
+//   /tmp/lensflash-checks [lensface-full.bin]
 
 final class FakeESP32S3: @unchecked Sendable {
     let path: String
@@ -112,21 +112,21 @@ struct FlasherChecks {
         check(ESP32S3Flasher.slipDecode(&encoded) == [0x05], "the next frame follows")
 
         // GitHub's release list: firmware releases with the whole-flash image, newest first.
-        let base = "https://github.com/syousif94/lensed-face/releases/download"
+        let base = "https://github.com/syousif94/LensFace/releases/download"
         let listing = """
         [{"tag_name":"v0.2.0","draft":false,"prerelease":false,"published_at":"2026-12-28T22:00:00Z","assets":[
-            {"name":"lensed-face-fw.bin","size":2188896,"browser_download_url":"\(base)/v0.2.0/lensed-face-fw.bin"},
-            {"name":"lensed-face-full.bin","size":2319968,"browser_download_url":"\(base)/v0.2.0/lensed-face-full.bin"}]},
+            {"name":"lensface-fw.bin","size":2188896,"browser_download_url":"\(base)/v0.2.0/lensface-fw.bin"},
+            {"name":"lensface-full.bin","size":2319968,"browser_download_url":"\(base)/v0.2.0/lensface-full.bin"}]},
          {"tag_name":"v0.10.0","draft":false,"prerelease":false,"assets":[
-            {"name":"lensed-face-full.bin","size":5,"browser_download_url":"\(base)/v0.10.0/lensed-face-full.bin"}]},
+            {"name":"lensface-full.bin","size":5,"browser_download_url":"\(base)/v0.10.0/lensface-full.bin"}]},
          {"tag_name":"v0.9.0","draft":true,"prerelease":false,"assets":[
-            {"name":"lensed-face-full.bin","size":5,"browser_download_url":"\(base)/v0.9.0/lensed-face-full.bin"}]},
+            {"name":"lensface-full.bin","size":5,"browser_download_url":"\(base)/v0.9.0/lensface-full.bin"}]},
          {"tag_name":"v0.8.0","draft":false,"prerelease":false,"assets":[
-            {"name":"lensed-face-full.bin","size":5,"browser_download_url":"https://example.com/lensed-face-full.bin"}]},
+            {"name":"lensface-full.bin","size":5,"browser_download_url":"https://example.com/lensface-full.bin"}]},
          {"tag_name":"v0.1.0","draft":false,"prerelease":false,"assets":[
-            {"name":"lensed-face-fw.bin","size":5,"browser_download_url":"\(base)/v0.1.0/lensed-face-fw.bin"}]},
+            {"name":"lensface-fw.bin","size":5,"browser_download_url":"\(base)/v0.1.0/lensface-fw.bin"}]},
          {"tag_name":"flasher-v1.0-202612290000","draft":false,"prerelease":false,"assets":[
-            {"name":"lensed-face-full.bin","size":5,"browser_download_url":"\(base)/flasher-v1.0-202612290000/lensed-face-full.bin"}]}]
+            {"name":"lensface-full.bin","size":5,"browser_download_url":"\(base)/flasher-v1.0-202612290000/lensface-full.bin"}]}]
         """
         let releases = FirmwareReleases.parse(Data(listing.utf8))
         check(releases.map(\.version) == ["0.10.0", "0.2.0"], "firmware releases, newest first, without drafts, other hosts, update-only or flasher releases")
@@ -204,6 +204,6 @@ struct FlasherChecks {
             print("real image: \(real.count) bytes in \(board.blocksWritten) blocks")
         }
 
-        print("Lensed Face flasher checks passed")
+        print("LensFlash checks passed")
     }
 }

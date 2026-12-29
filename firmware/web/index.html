@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lensed Face Setup</title>
+<title>LensFace Setup</title>
 <style>
 /* VOICE: a bench instrument: calm, precise, the device is the hero.
    IDEA: the round AMOLED sitting on a dark bench, tilting under your hand.
@@ -74,7 +74,7 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
 
   <div class="panel">
     <div>
-      <h1>Lensed face setup</h1>
+      <h1>LensFace setup</h1>
       <div class="note">Changes show on the face as you make them and are saved on the device. The preview on this page uses the same settings.</div>
     </div>
 
@@ -720,7 +720,7 @@ async function copyText(t, label){ try{ await navigator.clipboard.writeText(t); 
 const S_RANGES = ids.filter(i=>!['pitch','yaw','roll'].includes(i));
 const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways','autoUpdate'];
 const S_TEXT = ['res','size','cBg','cEye','cMouth','cAlert','cIris','cuc','lstyle','cGlow','cGlow2','txt','ldTxt','alTitle','alBody'];
-function getCfg(){ const c={app:'lensed-face',version:1};
+function getCfg(){ const c={app:'lensface',version:1};
   S_RANGES.forEach(i=>c[i]=+$(i).value); S_CHECKS.forEach(i=>c[i]=$(i).checked); S_TEXT.forEach(i=>c[i]=$(i).value); c.expr=expr; return c; }
 function applyCfg(c){
   if(!c || typeof c!=='object') throw new Error('not a config');
@@ -758,7 +758,7 @@ $('file').onchange = async () => {
 $('dlCfg').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(getCfg(), null, 2)], {type: 'application/json'}));
-  a.download = 'lensed-face-config.json'; document.body.appendChild(a); a.click();
+  a.download = 'lensface-config.json'; document.body.appendChild(a); a.click();
   setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 

@@ -6,3 +6,5 @@ frames/
 .DS_Store
 flasher/build/
 xcuserdata/
+flasher-rs/target/
+flasher-rs/dist/

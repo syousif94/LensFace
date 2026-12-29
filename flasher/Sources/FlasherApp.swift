@@ -7,7 +7,7 @@ struct FlasherApp: App {
     @StateObject private var model = FlasherModel()
 
     var body: some Scene {
-        Window("Lensed Face Flasher", id: "main") {
+        Window("LensFlash", id: "main") {
             FlasherView(model: model)
                 .onAppear { model.start() }
         }
@@ -112,7 +112,7 @@ struct FlasherView: View {
 
     private static func title(of release: FirmwareReleases.Release) -> String {
         let date = release.published.map { " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? ""
-        return "Lensed Face \(release.version)\(date)"
+        return "LensFace \(release.version)\(date)"
     }
 
     private static func title(of activity: FlasherModel.Activity) -> String {

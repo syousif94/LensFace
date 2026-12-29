@@ -27,7 +27,7 @@ enum ESP32S3Flasher {
             case .timeout(let step): "The face stopped answering (\(step)). Check the cable and try again."
             case .rejected(let step, let code): "The face refused the command (\(step), error \(code))."
             case .verifyFailed(let offset): "The data read back at 0x\(String(offset, radix: 16)) does not match. Try again."
-            case .badImage(let why): "This is not a Lensed Face firmware image: \(why)."
+            case .badImage(let why): "This is not a LensFace firmware image: \(why)."
             }
         }
     }
@@ -109,7 +109,7 @@ enum ESP32S3Flasher {
 
         let table = partitions(ofImage: image)
         guard !table.isEmpty else {
-            throw Failure.badImage("it has no partition table (use lensed-face-full.bin, not the update file lensed-face-fw.bin)")
+            throw Failure.badImage("it has no partition table (use lensface-full.bin, not the update file lensface-fw.bin)")
         }
         guard table.allSatisfy({ $0.offset >= 0 && $0.size > 0 && $0.offset + $0.size <= flashSize }) else {
             throw Failure.badImage("its partition table does not fit the flash")

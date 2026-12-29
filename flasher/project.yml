@@ -1,4 +1,4 @@
-name: LensedFaceFlasher
+name: LensFlash
 
 # Regenerate the Xcode project after changing this file: `xcodegen` in this folder.
 options:
@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "5.0"
 
 targets:
-  LensedFaceFlasher:
+  LensFlash:
     type: application
     platform: macOS
     # Shared scheme required for SelfStore builds.
@@ -22,14 +22,14 @@ targets:
       - path: Assets.xcassets
     settings:
       base:
-        PRODUCT_NAME: Lensed Face Flasher
-        PRODUCT_BUNDLE_IDENTIFIER: com.syousif.LensedFaceFlasher
-        MARKETING_VERSION: "1.0"
+        PRODUCT_NAME: LensFlash
+        PRODUCT_BUNDLE_IDENTIFIER: com.syousif.LensFlash
+        MARKETING_VERSION: "1.1"
         CURRENT_PROJECT_VERSION: 1
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_KEY_CFBundleDisplayName: Lensed Face Flasher
+        INFOPLIST_KEY_CFBundleDisplayName: LensFlash
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_NSHumanReadableCopyright: ""

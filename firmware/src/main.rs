@@ -89,7 +89,7 @@ fn chime() -> Vec<i16> {
 fn main() -> Result<()> {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
-    info!("lensed face {}", env!("CARGO_PKG_VERSION"));
+    info!("LensFace {}", env!("CARGO_PKG_VERSION"));
 
     let p = Peripherals::take()?;
     let sysloop = EspSystemEventLoop::take()?;

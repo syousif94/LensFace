@@ -1,6 +1,6 @@
 //! Wi-Fi: always bring up the setup hotspot first, then join the saved network if there is one.
 //!
-//! The hotspot is open (no password) and named `LensedFace-XXXX` from the MAC. Its DHCP server hands
+//! The hotspot is open (no password) and named `LensFace-XXXX` from the MAC. Its DHCP server hands
 //! out the hotspot's own address as DNS, so the captive-portal DNS in `dns.rs` catches every lookup.
 
 use crate::state::{Cmd, NetCmd, Shared};
@@ -40,7 +40,7 @@ pub fn create(modem: Modem<'static>, sysloop: EspSystemEventLoop, nvs: EspDefaul
 
 pub fn ap_ssid(wifi: &Wifi) -> String {
     let mac = wifi.wifi().ap_netif().get_mac().unwrap_or([0; 6]);
-    format!("LensedFace-{:02X}{:02X}", mac[4], mac[5])
+    format!("LensFace-{:02X}{:02X}", mac[4], mac[5])
 }
 
 /// Signal strength of the joined network. Only call once Wi-Fi has started.
