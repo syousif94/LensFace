@@ -345,7 +345,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
         if s.busy.load(std::sync::atomic::Ordering::Acquire) {
             return fail(req, 409, "The face is busy; try again when the chat or timer is over");
         }
-        match crate::ota::start(&s, true) {
+        match crate::ota::start(&s) {
             Ok(()) => ok(req),
             Err(e) => fail(req, 409, e),
         }

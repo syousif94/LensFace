@@ -54,15 +54,14 @@ app partitions, and a partition table can only be changed over USB. Its settings
 
 ## Updates
 
-On Wi-Fi the face looks at this repository's [releases](https://github.com/syousif94/LensFace/releases)
-shortly after it connects and then twice a day. When the highest `v<version>` release has a higher version
-than the running firmware, it downloads that release's `lensface-fw.bin` into the spare app partition, checks
-it and restarts into it; settings are kept. It waits for a chat or a ringing timer to end first. If the
-new firmware fails to start, the bootloader goes back to the previous one, provided the bootloader on the
-device was built with rollback support.
-
-The setup page shows the firmware version and has *Check for updates*. With *Install updates
-automatically* off, the face only reports a new release there, and the button installs it.
+The face never looks for updates by itself. Hold the left button for the menu, swipe to the second page
+and tap *Update* (the face has to be on Wi-Fi), or press *Check for updates* on the setup page. It then looks
+at this repository's [releases](https://github.com/syousif94/LensFace/releases). When the highest
+`v<version>` release has a higher version than the running firmware, it downloads that release's
+`lensface-fw.bin` into the spare app partition, checks it and restarts into it; settings are kept. The line
+under *Update* shows the running version and how far the download is. If the new firmware fails to start,
+the bootloader goes back to the previous one, provided the bootloader on the device was built with rollback
+support.
 
 To publish a release, raise `version` in `firmware/Cargo.toml`, commit, and run `scripts/release.sh`
 (needs the `gh` CLI). It builds the firmware and creates the release `v<version>` with two files:

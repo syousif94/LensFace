@@ -156,9 +156,6 @@ pub struct FaceConfig {
     /// Keep the setup hotspot up after joining Wi-Fi.
     #[serde(rename = "apAlways")]
     pub ap_always: bool,
-    /// Install new firmware releases without being asked.
-    #[serde(rename = "autoUpdate")]
-    pub auto_update: bool,
 }
 
 impl Default for FaceConfig {
@@ -221,7 +218,6 @@ impl Default for FaceConfig {
             brightness: 0.8,
             volume: 0.8,
             ap_always: true,
-            auto_update: true,
         }
     }
 }

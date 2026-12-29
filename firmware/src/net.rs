@@ -147,7 +147,6 @@ pub fn spawn(wifi: Arc<Mutex<Wifi>>, shared: Arc<Shared>) -> Result<()> {
                 let up = wifi.lock().unwrap().is_connected().unwrap_or(false);
                 if up {
                     down_since = None;
-                    crate::ota::auto(&shared);
                 } else {
                     shared.net.lock().unwrap().sta_ip = None;
                     let since = *down_since.get_or_insert_with(Instant::now);

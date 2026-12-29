@@ -85,7 +85,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="1" step="0.01" value="0.8"><output data-for="volume"></output></div>
       <div class="checks">
         <label><input type="checkbox" id="apAlways" checked> Keep setup hotspot on</label>
-        <label><input type="checkbox" id="autoUpdate" checked> Install updates automatically</label>
       </div>
       <div class="devline" id="fwStatus"></div>
       <div class="btns"><button id="update">Check for updates</button><button id="reboot">Restart</button></div>
@@ -718,7 +717,7 @@ async function copyText(t, label){ try{ await navigator.clipboard.writeText(t); 
 
 // ---- Config: saved on the device (debounced), download, load, reset
 const S_RANGES = ids.filter(i=>!['pitch','yaw','roll'].includes(i));
-const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways','autoUpdate'];
+const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways'];
 const S_TEXT = ['res','size','cBg','cEye','cMouth','cAlert','cIris','cuc','lstyle','cGlow','cGlow2','txt','ldTxt','alTitle','alBody'];
 function getCfg(){ const c={app:'lensface',version:1};
   S_RANGES.forEach(i=>c[i]=+$(i).value); S_CHECKS.forEach(i=>c[i]=$(i).checked); S_TEXT.forEach(i=>c[i]=$(i).value); c.expr=expr; return c; }

@@ -3,7 +3,8 @@
 //! The highest version among the releases tagged `v1.2.3` that carry `lensface-fw.bin` is compared
 //! with the running version (other releases, such as the Mac flasher's, are passed over). When it is
 //! newer, that file is streamed into the other app partition, checked, and the face
-//! restarts into it. A look happens shortly after Wi-Fi connects and then twice a day.
+//! restarts into it. Nothing is looked up or downloaded until someone asks, from the menu on the
+//! face or from the setup page.
 //!
 //! The work runs on a short-lived thread whose stack is in internal RAM, because it writes flash.
 
@@ -18,7 +19,7 @@ use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The GitHub repository whose releases carry the firmware.
 pub const REPO: &str = "syousif94/LensFace";
@@ -29,12 +30,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_JSON: usize = 512 * 1024;
 /// TLS and flash writes both run on this stack.
 const STACK: usize = 14 * 1024;
-/// After Wi-Fi connects, the time and place lookups and the banner go first.
-const SETTLE: Duration = Duration::from_secs(20);
-const RECHECK: Duration = Duration::from_secs(12 * 3600);
-const RETRY: Duration = Duration::from_secs(3600);
-/// How soon to try again when an update was found during a chat.
-const WAIT: Duration = Duration::from_secs(60);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -47,13 +42,13 @@ pub enum Phase {
     Checking,
     /// The newest release is not newer than what is running.
     Current,
-    /// A newer release exists and is waiting to be installed.
+    /// A newer release exists, but the face was in a chat or ringing when it was found.
     Available,
     Installing,
     Failed,
 }
 
-/// What the setup page shows about updates.
+/// What the menu and the setup page show about updates.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Update {
     pub phase: Phase,
@@ -62,8 +57,6 @@ pub struct Update {
     /// How much of the download is written, while installing.
     pub percent: u8,
     pub error: Option<String>,
-    #[serde(skip)]
-    checked: Option<Instant>,
 }
 
 #[derive(Deserialize)]
@@ -113,41 +106,14 @@ pub fn confirm() {
     }
 }
 
-/// Called by the network thread while online: looks for an update when one is due.
-pub fn auto(shared: &Arc<Shared>) {
-    if shared.net.lock().unwrap().sta_ip.is_none() {
-        return;
-    }
-    let due = {
-        let u = shared.update.lock().unwrap();
-        match (u.checked, u.phase) {
-            (None, _) => true,
-            (Some(t), Phase::Available) => t.elapsed() > WAIT && may_install(shared, false),
-            (Some(t), Phase::Failed) => t.elapsed() > RETRY,
-            (Some(t), _) => t.elapsed() > RECHECK,
-        }
-    };
-    if due {
-        if let Err(e) = start(shared, false) {
-            warn!("update check: {e}");
-        }
-    }
-}
-
-/// Look for an update now and install it. `manual` is a request from the setup page, which skips
-/// the wait and the automatic-updates setting.
-pub fn start(shared: &Arc<Shared>, manual: bool) -> Result<()> {
+/// Look for an update now and install it if there is one.
+pub fn start(shared: &Arc<Shared>) -> Result<()> {
     if RUNNING.swap(true, Ordering::AcqRel) {
         bail!("Already looking for an update");
     }
-    shared.update.lock().unwrap().checked = Some(Instant::now());
     let sh = shared.clone();
     let spawned = std::thread::Builder::new().name("ota".into()).stack_size(STACK).spawn(move || {
-        if !manual {
-            std::thread::sleep(SETTLE);
-        }
-        run(&sh, manual);
-        sh.update.lock().unwrap().checked = Some(Instant::now());
+        run(&sh);
         RUNNING.store(false, Ordering::Release);
     });
     if let Err(e) = spawned {
@@ -157,10 +123,6 @@ pub fn start(shared: &Arc<Shared>, manual: bool) -> Result<()> {
     Ok(())
 }
 
-fn may_install(shared: &Shared, manual: bool) -> bool {
-    !shared.busy.load(Ordering::Acquire) && (manual || shared.face_config().auto_update)
-}
-
 fn set(shared: &Shared, phase: Phase, error: Option<String>) {
     let mut u = shared.update.lock().unwrap();
     u.phase = phase;
@@ -168,7 +130,7 @@ fn set(shared: &Shared, phase: Phase, error: Option<String>) {
     u.percent = 0;
 }
 
-fn run(shared: &Shared, manual: bool) {
+fn run(shared: &Shared) {
     set(shared, Phase::Checking, None);
     let release = match latest() {
         Ok(r) => r,
@@ -183,7 +145,7 @@ fn run(shared: &Shared, manual: bool) {
     };
     let tag = release.tag_name.clone();
     shared.update.lock().unwrap().latest = Some(tag.clone());
-    if !may_install(shared, manual) {
+    if shared.busy.load(Ordering::Acquire) {
         info!("firmware {tag} is available");
         return set(shared, Phase::Available, None);
     }

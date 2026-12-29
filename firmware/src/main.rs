@@ -263,6 +263,22 @@ fn apply(face: &mut Face, cmd: Cmd) {
     }
 }
 
+/// The line under *Update* in the menu.
+fn update_line(shared: &Shared, online: bool) -> String {
+    use ota::Phase;
+    let u = shared.update.lock().unwrap();
+    let latest = u.latest.as_deref().unwrap_or("");
+    match u.phase {
+        Phase::Checking => "Looking...".into(),
+        Phase::Installing => format!("Installing {latest}, {}%", u.percent),
+        _ if !online => "Needs Wi-Fi".into(),
+        Phase::Idle => concat!("Version ", env!("CARGO_PKG_VERSION")).into(),
+        Phase::Current => concat!(env!("CARGO_PKG_VERSION"), " is the newest").into(),
+        Phase::Available => format!("{latest} is ready, tap to install"),
+        Phase::Failed => "Failed, tap to try again".into(),
+    }
+}
+
 fn menu_info(shared: &Shared, battery: &mut board::Battery<input::Bus>) -> MenuInfo {
     let n = shared.net.lock().unwrap();
     MenuInfo {
@@ -273,6 +289,7 @@ fn menu_info(shared: &Shared, battery: &mut board::Battery<input::Bus>) -> MenuI
             None if n.connecting => "Connecting...".into(),
             None => "Not connected".into(),
         },
+        update: update_line(shared, n.sta_ip.is_some()),
     }
 }
 
@@ -592,6 +609,15 @@ fn render_loop(
                             face.set_hud(Vec::new());
                         }
                         menu.refresh(hud_on, face.cfg.palette().bg);
+                    }
+                    Some(MenuItem::Update) => {
+                        let online = shared.net.lock().unwrap().sta_ip.is_some();
+                        if online && !shared.busy.load(Ordering::Acquire) {
+                            if let Err(e) = ota::start(&shared) {
+                                warn!("update: {e}");
+                            }
+                            menu.set_info(menu_info(&shared, &mut battery));
+                        }
                     }
                     Some(MenuItem::Restart) => esp_idf_svc::hal::reset::restart(),
                     None => {}

@@ -20,10 +20,11 @@ pub enum MenuItem {
     Wifi,
     Background,
     Hud,
+    Update,
     Restart,
 }
 
-const BUTTONS: [[MenuItem; 2]; 2] = [[MenuItem::Wifi, MenuItem::Background], [MenuItem::Hud, MenuItem::Restart]];
+const BUTTONS: [&[MenuItem]; 3] = [&[MenuItem::Wifi, MenuItem::Background], &[MenuItem::Hud, MenuItem::Update], &[MenuItem::Restart]];
 const LAST: usize = BUTTONS.len();
 const PAGE_W: f32 = 466.0;
 const TOP: f32 = 98.0;
@@ -56,12 +57,13 @@ pub fn next_background(current: Rgb) -> &'static str {
     BACKGROUNDS[background_index(current).map_or(0, |i| (i + 1) % BACKGROUNDS.len())].1
 }
 
-/// Read-outs on the menu's last page, already formatted.
+/// Read-outs on the menu, already formatted: the last page's, and the line under *Update*.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuInfo {
     pub battery: String,
     pub power: String,
     pub ip: String,
+    pub update: String,
 }
 
 pub struct Menu {
@@ -197,6 +199,7 @@ impl Menu {
             MenuItem::Wifi => ("Wi-Fi", self.info.ip.as_str()),
             MenuItem::Background => ("Background", background_index(self.bg).map_or("Custom", |i| BACKGROUNDS[i].0)),
             MenuItem::Hud => ("Debug HUD", if self.hud_on { "On" } else { "Off" }),
+            MenuItem::Update => ("Update", self.info.update.as_str()),
             MenuItem::Restart => ("Restart", ""),
         };
         let (x, cy) = (c - TILE_W / 2.0 + 28.0, top + TILE_H / 2.0);
@@ -250,8 +253,8 @@ mod tests {
     fn taps_hit_the_buttons_of_each_page() {
         let mut m = Menu::new();
         for items in BUTTONS {
-            for (i, item) in items.into_iter().enumerate() {
-                assert_eq!(m.on_event(Ev::Tap { x: 233.0, y: TOP + PITCH * i as f32 + TILE_H / 2.0 }), Some(item));
+            for (i, item) in items.iter().enumerate() {
+                assert_eq!(m.on_event(Ev::Tap { x: 233.0, y: TOP + PITCH * i as f32 + TILE_H / 2.0 }), Some(*item));
             }
             assert_eq!(m.on_event(Ev::Tap { x: 233.0, y: 424.0 }), None);
             swipe(&mut m, -300.0, 0.0);
