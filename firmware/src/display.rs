@@ -123,10 +123,13 @@ impl Display {
         self.cmd(0x10, &[]) // sleep in
     }
 
+    /// First half of waking: the panel needs 150 ms after this before [`wake_finish`](Self::wake_finish).
+    pub fn wake_start(&mut self) -> Result<()> {
+        self.cmd(0x11, &[]) // sleep out
+    }
+
     /// Stays dark until the brightness is set again, so the first frame can be drawn unseen.
-    pub fn wake(&mut self) -> Result<()> {
-        self.cmd(0x11, &[])?; // sleep out
-        FreeRtos::delay_ms(150);
+    pub fn wake_finish(&mut self) -> Result<()> {
         self.cmd(0x29, &[]) // display on
     }
 

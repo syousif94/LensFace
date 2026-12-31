@@ -5,7 +5,7 @@
 //! | GET    | `/`                         | setup page                            |
 //! | GET    | `/api/state`                | → `{config, device}`                  |
 //! | POST   | `/api/config`               | face config object (merged, saved)    |
-//! | POST   | `/api/action`               | `{expr|overlay|listen|speak|stop|alert|loading}` |
+//! | POST   | `/api/action`               | `{expr|overlay|listen|speak|stop|alert|loading|sleep}` |
 //! | GET    | `/api/scan`                 | → `[{ssid, rssi, secure}]`            |
 //! | POST   | `/api/wifi`                 | `{ssid, pass}`                        |
 //! | POST   | `/api/wifi/forget`          |                                       |
@@ -30,6 +30,9 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 static INDEX_HTML: &str = include_str!("../web/index.html");
+/// The wake word tuner the page runs (`scripts/build-tune.sh`) and what it trains against (`wake/bundle.py`).
+static TUNE_WASM: &[u8] = include_bytes!("../web/lens-tune.wasm");
+static TUNE_BUNDLE: &[u8] = include_bytes!("../web/lens-bundle.bin.gz");
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 
@@ -108,6 +111,7 @@ struct Action {
     stop: Option<bool>,
     alert: Option<AlertBody>,
     loading: Option<String>,
+    sleep: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -145,24 +149,77 @@ struct ModelsBody {
 pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttpServer<'static>> {
     let mut server = EspHttpServer::new(&Configuration {
         stack_size: 20 * 1024, // TLS + JSON parsing happen inside handlers
-        max_uri_handlers: 32,
+        max_uri_handlers: 44,
         max_open_sockets: 7,
         uri_match_wildcard: true,
         lru_purge_enable: true,
         ..Default::default()
     })?;
 
-    for path in ["/", "/index.html"] {
-        server.fn_handler(path, Method::Get, |req| -> Result<()> {
+    for (path, page) in [("/", INDEX_HTML), ("/index.html", INDEX_HTML)] {
+        server.fn_handler(path, Method::Get, move |req| -> Result<()> {
             let mut resp = req.into_response(
                 200,
                 None,
                 &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")],
             )?;
-            resp.write_all(INDEX_HTML.as_bytes())?;
+            resp.write_all(page.as_bytes())?;
             Ok(())
         })?;
     }
+
+    // What the page needs to tune the wake word: the tuner, what it trains against, and the network.
+    let files: [(&str, &[u8], &str, &str); 3] = [
+        ("/lens-tune.wasm", TUNE_WASM, "application/wasm", "identity"),
+        ("/lens-bundle.bin", TUNE_BUNDLE, "application/octet-stream", "gzip"),
+        ("/api/wake/model", face_core::wake::MODEL, "application/octet-stream", "identity"),
+    ];
+    for (path, bytes, kind, coding) in files {
+        server.fn_handler(path, Method::Get, move |req| -> Result<()> {
+            let mut resp = req.into_response(200, None, &[("Content-Type", kind), ("Content-Encoding", coding), ("Cache-Control", "no-store")])?;
+            for part in bytes.chunks(8192) {
+                resp.write_all(part)?;
+            }
+            Ok(())
+        })?;
+    }
+
+    // GET /api/teach/record?secs=N -> what the microphone hears for N seconds (20 at most), 16-bit mono
+    // at 16 kHz, for the page to tune the wake word on. The face buzzes and says on its screen that it
+    // is recording.
+    let s = shared.clone();
+    server.fn_handler("/api/teach/record", Method::Get, move |req| -> Result<()> {
+        let secs = query(req.uri(), "secs").and_then(|v| v.parse().ok()).unwrap_or(10u32).clamp(1, crate::mic::teach::MAX_SECS);
+        s.buzz.store(true, std::sync::atomic::Ordering::Release);
+        s.push(Cmd::Alert(face_core::AlertIcon::Bang, "Recording".into(), "for the setup page".into(), Some(secs as f32)));
+        match crate::mic::teach::record(secs) {
+            Some(pcm) => {
+                let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                let mut resp = req.into_response(200, None, &[("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")])?;
+                for part in bytes.chunks(8192) {
+                    resp.write_all(part)?;
+                }
+                Ok(())
+            }
+            None => fail(req, 409, "The microphone is busy or off. Wake the face and try again."),
+        }
+    })?;
+
+    // POST /api/wake/tail: the network's last two layers as the page tuned them; an empty body goes
+    // back to the network as shipped.
+    server.fn_handler("/api/wake/tail", Method::Post, |mut req| -> Result<()> {
+        let body = match read_body(&mut req, 64 * 1024) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        match crate::tuned::save((!body.is_empty()).then_some(&body[..])) {
+            Ok(()) => {
+                crate::mic::reload_wake();
+                ok(req)
+            }
+            Err(e) => fail(req, 400, e),
+        }
+    })?;
 
     let s = shared.clone();
     server.fn_handler("/api/state", Method::Get, move |req| -> Result<()> {
@@ -185,6 +242,8 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
                     "version": env!("CARGO_PKG_VERSION"),
                     "update": s.update.lock().unwrap().clone(),
                     "free_heap": free,
+                    "power": crate::power::report(),
+                    "wake_tuned": crate::tuned::tuned(),
                 }
             }),
         )
@@ -226,11 +285,49 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
         if let Some(t) = a.loading {
             s.push(Cmd::Loading(t));
         }
+        if let Some(on) = a.sleep {
+            s.push(Cmd::Sleep(on));
+        }
         if let Some(al) = a.alert {
             s.push(Cmd::Alert(face_core::AlertIcon::Bang, al.title, al.body, al.secs.map(|s| s as f32)));
         }
         ok(req)
     })?;
+
+    #[cfg(feature = "capture")]
+    {
+        // GET /api/debug/record?secs=N -> raw 16-bit samples, three signals side by side (see mic::capture)
+        server.fn_handler("/api/debug/record", Method::Get, |req| -> Result<()> {
+            let secs = req.uri().split("secs=").nth(1).and_then(|v| v.parse().ok()).unwrap_or(5);
+            let pcm = crate::mic::capture::record(secs);
+            let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+            let mut resp = req.into_response(200, None, &[("Content-Type", "application/octet-stream")])?;
+            for part in bytes.chunks(8192) {
+                resp.write_all(part)?;
+            }
+            Ok(())
+        })?;
+        // POST /api/debug/hear: raw 16-bit 16 kHz mono, added to what the microphone hears
+        server.fn_handler("/api/debug/hear", Method::Post, move |mut req| -> Result<()> {
+            let body = read_body(&mut req, 2 * 1024 * 1024)?;
+            let pcm: Vec<i16> = body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            crate::mic::capture::say(&pcm);
+            ok(req)
+        })?;
+        // POST /api/debug/play: raw 16-bit 16 kHz mono, up to a minute, through the speaker
+        let s = shared.clone();
+        server.fn_handler("/api/debug/play", Method::Post, move |mut req| -> Result<()> {
+            let body = read_body(&mut req, 2 * 1024 * 1024)?;
+            let pcm: Vec<i16> = body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            let speaker = s.speaker.lock().unwrap().clone();
+            if let Some(sp) = speaker {
+                sp.begin();
+                sp.push(&pcm);
+                sp.finish();
+            }
+            ok(req)
+        })?;
+    }
 
     let w = wifi.clone();
     server.fn_handler("/api/scan", Method::Get, move |req| -> Result<()> {

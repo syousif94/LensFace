@@ -1,6 +1,6 @@
 [package]
 name = "lensface-fw"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Lensed robot face firmware for the M5Stack StopWatch (ESP32-S3, 1.75\" 466x466 CO5300 AMOLED)"
 license = "MIT"
@@ -17,6 +17,10 @@ debug = true    # symbols stay on the host, they are not flashed
 [profile.dev]
 opt-level = 2   # an unoptimised renderer is too slow to be useful even while developing
 debug = true
+
+[features]
+# Sound recording and playback over Wi-Fi for tuning (see mic.rs); never for a release.
+capture = []
 
 [dependencies]
 face-core = { path = "../face-core" }

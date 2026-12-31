@@ -32,6 +32,8 @@ pub struct Settings {
     pub planner: Planner,
     /// Seconds east of UTC, from the last location lookup.
     pub zone: Option<i32>,
+    /// The channel the saved network was last joined on, so the next join looks there first.
+    pub channel: Option<u8>,
 }
 
 pub struct Store {
@@ -66,6 +68,7 @@ impl Store {
             memories,
             planner,
             zone: nvs.get_i32("zone").ok().flatten(),
+            channel: nvs.get_u8("chan").ok().flatten(),
             ssid: Self::get_str(&nvs, "ssid"),
             pass: Self::get_str(&nvs, "pass"),
             or_key: Self::get_str(&nvs, "orkey"),
@@ -98,17 +101,26 @@ impl Store {
         Ok(self.nvs.lock().unwrap().set_i32("zone", secs)?)
     }
 
-    pub fn save_wifi(&self, ssid: &str, pass: &str) -> Result<()> {
+    /// `keep_channel`: it is the network that was already saved.
+    pub fn save_wifi(&self, ssid: &str, pass: &str, keep_channel: bool) -> Result<()> {
         let nvs = self.nvs.lock().unwrap();
         nvs.set_str("ssid", ssid)?;
         nvs.set_str("pass", pass)?;
+        if !keep_channel {
+            nvs.remove("chan")?;
+        }
         Ok(())
+    }
+
+    pub fn save_channel(&self, channel: u8) -> Result<()> {
+        Ok(self.nvs.lock().unwrap().set_u8("chan", channel)?)
     }
 
     pub fn forget_wifi(&self) -> Result<()> {
         let nvs = self.nvs.lock().unwrap();
         nvs.remove("ssid")?;
         nvs.remove("pass")?;
+        nvs.remove("chan")?;
         Ok(())
     }
 

@@ -14,10 +14,12 @@ mod mic;
 mod net;
 mod openrouter;
 mod ota;
+mod power;
 mod rtc;
 mod speaker;
 mod state;
 mod store;
+mod tuned;
 mod voice;
 mod web;
 
@@ -27,6 +29,8 @@ use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
 use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::delay::TickType;
+use esp_idf_svc::hal::task::notification::Notification;
 use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -61,6 +65,8 @@ const BLINK_MS: u128 = 700;
 const RING_FOR: Duration = Duration::from_secs(60);
 const RING_EVERY: u128 = 2000;
 const BUZZ_MS: u128 = 400;
+/// The buzz when the wake word is heard; the motor is switched once a frame, so it runs a little longer.
+const NUDGE: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -111,8 +117,11 @@ fn main() -> Result<()> {
     let display = display::Display::new()?;
     let speaker = speaker::Speaker::default();
     let voice = voice::start(shared.clone(), speaker.clone())?;
-    let mic = mic::start(p.i2s0, p.pins.gpio17, p.pins.gpio16, p.pins.gpio21, p.pins.gpio18, p.pins.gpio15, &mut i2c, voice.clone());
-    let mic = match mic.and_then(|(levels, tx)| speaker.start(tx).map(|()| levels)) {
+    #[cfg(feature = "capture")]
+    {
+        *shared.speaker.lock().unwrap() = Some(speaker.clone());
+    }
+    let mic = match mic::start(p.i2s0, p.pins.gpio17, p.pins.gpio16, p.pins.gpio21, p.pins.gpio18, p.pins.gpio15, &mut i2c, voice.clone(), speaker.clone()) {
         Ok(m) => Some(m),
         Err(e) => {
             warn!("audio unavailable: {e}");
@@ -142,8 +151,9 @@ fn main() -> Result<()> {
     ThreadSpawnConfiguration::default().set()?;
 
     // --- network: hotspot + captive portal + saved Wi-Fi
-    let wifi = Arc::new(Mutex::new(net::create(p.modem, sysloop, nvs)?));
-    net::spawn(wifi.clone(), shared.clone())?;
+    power::init();
+    let wifi = Arc::new(Mutex::new(net::create(p.modem, sysloop.clone(), nvs)?));
+    net::spawn(wifi.clone(), shared.clone(), sysloop)?;
     let sh = shared.clone();
     match EspSntp::new_with_callback(&SntpConf::default(), move |_| sh.time_synced.store(true, Ordering::Release)) {
         Ok(sntp) => std::mem::forget(sntp),
@@ -176,7 +186,12 @@ fn main() -> Result<()> {
 
 /// Spawn a thread with its stack in PSRAM, since internal RAM is scarce. It must never write flash.
 fn spawn_psram(name: &str, stack: usize, f: impl FnOnce() + Send + 'static) -> Result<()> {
-    ThreadSpawnConfiguration { stack_alloc_caps: MallocCap::Spiram | MallocCap::Cap8bit, ..Default::default() }.set()?;
+    spawn_psram_at(name, stack, 5, f)
+}
+
+/// As [`spawn_psram`] with a FreeRTOS priority; the others run at 5.
+fn spawn_psram_at(name: &str, stack: usize, priority: u8, f: impl FnOnce() + Send + 'static) -> Result<()> {
+    ThreadSpawnConfiguration { stack_alloc_caps: MallocCap::Spiram | MallocCap::Cap8bit, priority, ..Default::default() }.set()?;
     let spawned = std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(f);
     ThreadSpawnConfiguration::default().set()?;
     spawned?;
@@ -224,7 +239,7 @@ impl HudStats {
             format!("{fps:4.1} fps  draw {draw:3.0}  push {flush:3.0} ms"),
             format!("touch {} {:3},{:3} taps {} err {}", if t.down { "DOWN" } else { "up  " }, t.x, t.y, taps, touch.errors),
             match mic {
-                Some(m) => format!("mic {:6.1} dBFS  {}", m.db, if listening { "LISTENING" } else { "" }),
+                Some(m) => format!("mic {:6.1} dBFS  wake {:.2} {}", m.db, m.wake, if listening { "LISTENING" } else { "" }),
                 None => "mic unavailable".to_string(),
             },
             format!("btn A {}  B {}", if a { "DOWN" } else { "up" }, if b { "DOWN" } else { "up" }),
@@ -261,6 +276,8 @@ fn apply(face: &mut Face, cmd: Cmd) {
         Cmd::Working(t) => face.set_working(t.as_deref()),
         Cmd::Alert(icon, t, b, Some(secs)) => face.notify_with(icon, &t, &b, secs),
         Cmd::Alert(icon, t, b, None) => face.alert_with(icon, &t, &b),
+        // handled by the render loop
+        Cmd::Sleep(_) => {}
     }
 }
 
@@ -291,6 +308,72 @@ fn menu_info(shared: &Shared, battery: &mut board::Battery<input::Bus>) -> MenuI
             None => "Not connected".into(),
         },
         update: update_line(shared, n.sta_ip.is_some()),
+    }
+}
+
+/// How long the panel needs between leaving sleep mode and being switched on.
+const PANEL_WAKE: Duration = Duration::from_millis(150);
+
+/// The parts of the board that sleep and wake together with the screen.
+struct Parts<'a> {
+    display: &'a mut display::Display,
+    board: &'a board::Board,
+    bus: &'a mut input::Bus,
+    imu: &'a mut Option<imu::ImuReader>,
+    touch: &'a mut input::Touch,
+    /// The codec and its threads started.
+    audio: bool,
+    shared: &'a Shared,
+}
+
+impl Parts<'_> {
+    /// Screen off, and everything not needed to stay on Wi-Fi stopped (see `power.rs`).
+    fn sleep(self) {
+        if let Err(e) = self.display.sleep() {
+            error!("display sleep: {e}");
+        }
+        if self.audio {
+            // their clocks would keep the chip from dozing
+            mic::pause(true);
+            if let Err(e) = mic::codec_suspend(self.bus) {
+                warn!("{e}");
+            }
+        }
+        if let Some(Err(e)) = self.imu.as_mut().map(|i| i.sleep(true)) {
+            warn!("{e}");
+        }
+        self.touch.sleep();
+        self.shared.asleep.store(true, Ordering::Release);
+        self.shared.net_cmd(NetCmd::Power);
+        power::doze(true);
+    }
+
+    /// Undo [`sleep`](Self::sleep). The codec's volume has to be set again afterwards.
+    fn wake(self) {
+        power::doze(false);
+        self.shared.asleep.store(false, Ordering::Release);
+        self.shared.net_cmd(NetCmd::Power);
+        let began = Instant::now();
+        if let Err(e) = self.display.wake_start() {
+            error!("display wake: {e}");
+        }
+        if self.audio {
+            mic::pause(false);
+            if let Err(e) = mic::codec_resume(&mut self.bus.0.borrow_mut()) {
+                warn!("{e}");
+            }
+        }
+        if let Some(Err(e)) = self.imu.as_mut().map(|i| i.sleep(false)) {
+            warn!("{e}");
+        }
+        match self.board.reset_touch(self.bus) {
+            Ok(()) => self.touch.wake(),
+            Err(e) => warn!("{e}"),
+        }
+        std::thread::sleep(PANEL_WAKE.saturating_sub(began.elapsed()));
+        if let Err(e) = self.display.wake_finish() {
+            error!("display wake: {e}");
+        }
     }
 }
 
@@ -329,6 +412,7 @@ fn render_loop(
     let mut ui_raster = Raster::new();
     let mut led = false;
     let mut motor = false;
+    let mut nudge: Option<Instant> = None;
     let mut level = None;
     let mut level_at: Option<Instant> = None;
     let mut ring: Option<Ring> = None;
@@ -339,10 +423,21 @@ fn render_loop(
     let mut asleep = false;
     let mut frame = Frame::new(display::W, display::H); // ~650 KB, lands in PSRAM
     let mut face = Face::new(shared.face_config());
+    mic::set_wake(face.cfg.wake, face.cfg.sens);
     let mut version = shared.face_version();
     let mut last = Instant::now();
     let mut stats = (0u32, Duration::ZERO, Instant::now());
     let mut parts = [Duration::ZERO; 3];
+    // a button press ends the wait of a sleeping face
+    let pressed = Notification::new();
+    if let Some(Err(e)) = buttons.as_mut().map(|b| b.on_press(pressed.notifier())) {
+        warn!("buttons won't wake a sleeping face at once: {e}");
+    }
+    macro_rules! board_parts {
+        () => {
+            Parts { display: &mut display, board: &board, bus: &mut bus, imu: &mut imu, touch: &mut touch, audio: mic.is_some(), shared: &shared }
+        };
+    }
 
     loop {
         let start = Instant::now();
@@ -353,9 +448,14 @@ fn render_loop(
         if v != version {
             version = v;
             face.set_config(shared.face_config());
+            mic::set_wake(face.cfg.wake, face.cfg.sens);
         }
+        let mut sleep_asked = None;
         for c in shared.take_cmds() {
-            apply(&mut face, c);
+            match c {
+                Cmd::Sleep(on) => sleep_asked = Some(on),
+                c => apply(&mut face, c),
+            }
         }
 
         if volume != Some(face.cfg.volume) {
@@ -404,19 +504,41 @@ fn render_loop(
 
         let mut bev = buttons.as_mut().map(|b| b.poll()).unwrap_or(BtnEv::None);
         if asleep {
-            if bev == BtnEv::None && ring.is_none() {
-                std::thread::sleep(FRAME_TIME);
+            let held = |b: &Option<input::Buttons>| b.as_ref().is_some_and(|b| b.state() != (false, false));
+            // read twice, so a bouncing contact doesn't count
+            let press = held(&buttons) && {
+                FreeRtos::delay_ms(10);
+                held(&buttons)
+            };
+            if !press && ring.is_none() && sleep_asked != Some(false) {
+                // Wait for a button, or for the next look at the timers and the battery light. The chip
+                // dozes meanwhile.
+                let phase = booted.elapsed().as_millis() % BLINK_EVERY;
+                let blink = if phase < BLINK_MS { BLINK_MS - phase } else { BLINK_EVERY - phase };
+                let wait = if level.is_some_and(|p| p < LOW_BATTERY) { blink.min(1000) as u64 + 1 } else { 1000 };
+                if let Some(b) = buttons.as_mut() {
+                    b.watch();
+                }
+                pressed.wait(TickType::new_millis(wait).ticks());
                 continue;
             }
-            asleep = false;
-            if let Err(e) = display.wake() {
-                error!("display wake: {e}");
+            // this press only wakes the screen
+            if let Some(b) = buttons.as_mut().filter(|_| press) {
+                b.swallow();
             }
+            asleep = false;
+            board_parts!().wake();
+            volume = None;
             face.invalidate();
             if let Some(i) = imu.as_mut() {
                 i.gaze.facing_user();
             }
-            // this press only wakes the screen
+            last = Instant::now();
+            continue;
+        }
+        if sleep_asked == Some(true) && !voice.busy() && ring.is_none() {
+            asleep = true;
+            board_parts!().sleep();
             continue;
         }
 
@@ -452,7 +574,21 @@ fn render_loop(
                 i.gaze.facing_user();
             }
         }
-        let mut buzz = false;
+        // "lens" starts a chat as the right button does; said during one, `voice` has dealt with it
+        if shared.woken.swap(false, Ordering::AcqRel) && screen == Screen::Face && !voice.busy() && ring.is_none() && !shared.updating.load(Ordering::Acquire) {
+            match voice.ready() {
+                Ok(()) => voice.begin_hands_free(),
+                Err(why) => face.notify("Can't chat yet", why, 2.5),
+            }
+        }
+        // a short buzz says the wake word was heard; it lasts until the next frame
+        if shared.buzz.swap(false, Ordering::AcqRel) {
+            nudge = Some(Instant::now());
+        }
+        let mut buzz = nudge.is_some_and(|at| at.elapsed() < NUDGE);
+        if !buzz {
+            nudge = None;
+        }
         if let Some(r) = &mut ring {
             let seen = bev != BtnEv::None || matches!(ev, Ev::Tap { .. } | Ev::HoldStart { .. });
             let ms = r.since.elapsed().as_millis();
@@ -471,9 +607,7 @@ fn render_loop(
                 (bev, ev) = (BtnEv::None, Ev::None);
                 if sleep {
                     asleep = true;
-                    if let Err(e) = display.sleep() {
-                        error!("display sleep: {e}");
-                    }
+                    board_parts!().sleep();
                 }
             } else {
                 if screen != Screen::Face {
@@ -482,7 +616,7 @@ fn render_loop(
                 }
                 // repeated so the chat's captions can't replace it
                 face.alert(r.due.title, &r.due.body);
-                buzz = ms % RING_EVERY < BUZZ_MS;
+                buzz |= ms % RING_EVERY < BUZZ_MS;
                 if ms / RING_EVERY >= r.chimes {
                     r.chimes = ms / RING_EVERY + 1;
                     if mic.is_some() && !voice.busy() {
@@ -529,9 +663,7 @@ fn render_loop(
                 },
                 BtnEv::ClickA => {
                     asleep = true;
-                    if let Err(e) = display.sleep() {
-                        error!("display sleep: {e}");
-                    }
+                    board_parts!().sleep();
                     continue;
                 }
                 BtnEv::HoldA => {

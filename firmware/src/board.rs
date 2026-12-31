@@ -193,6 +193,15 @@ impl Board {
         self.set_out(bus, P_SPK_EN, on).map_err(|e| anyhow!("amplifier: {e}"))
     }
 
+    /// Pulse the touch controller's reset line, which also wakes it from sleep.
+    pub fn reset_touch(&self, bus: &mut impl I2c) -> Result<()> {
+        self.set_out(bus, P_TP_RST, false).map_err(|e| anyhow!("touch reset: {e}"))?;
+        FreeRtos::delay_ms(10);
+        self.set_out(bus, P_TP_RST, true).map_err(|e| anyhow!("touch reset: {e}"))?;
+        FreeRtos::delay_ms(50);
+        Ok(())
+    }
+
     /// Switch the vibration motor.
     pub fn set_motor(&self, bus: &mut impl I2c, on: bool) -> Result<()> {
         self.set_out(bus, P_MOTOR, on).map_err(|e| anyhow!("motor: {e}"))

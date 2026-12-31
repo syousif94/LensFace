@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Desktop simulator: renders the face to PNG frames so changes can be checked without hardware."
 license = "MIT"
+default-run = "face-sim"
 
 [dependencies]
 face-core = { path = "../face-core" }

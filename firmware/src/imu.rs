@@ -48,6 +48,21 @@ impl ImuReader {
         Ok(Self { dev, gaze: Gaze::new(), last: Imu::default() })
     }
 
+    /// Suspend the sensor (a few microamps) or bring it back.
+    pub fn sleep(&mut self, on: bool) -> Result<()> {
+        let conf = |dev: &mut Dev| dev.set_pwr_conf(PwrConf { power_save: on, fifo_self_wake_up: false, fup_en: false }).map_err(|e| anyhow!("BMI270 power: {e:?}"));
+        let ctrl = |dev: &mut Dev| dev.set_pwr_ctrl(PwrCtrl { aux_en: false, gyr_en: !on, acc_en: !on, temp_en: false }).map_err(|e| anyhow!("BMI270 power: {e:?}"));
+        if on {
+            ctrl(&mut self.dev)?;
+            conf(&mut self.dev)
+        } else {
+            conf(&mut self.dev)?;
+            // the sensor needs 450 us after leaving power-save before other writes
+            esp_idf_svc::hal::delay::FreeRtos::delay_ms(2);
+            ctrl(&mut self.dev)
+        }
+    }
+
     /// `level`: the face is drawn counter-rotated to stay upright.
     pub fn read(&mut self, dt: f32, level: bool) -> Imu {
         if let Ok(d) = self.dev.get_data() {

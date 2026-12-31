@@ -2,10 +2,12 @@
 //! Register use follows the StopWatch factory firmware's `cst820.cpp` / `hal_button.cpp`.
 
 use embedded_hal::i2c::{ErrorType, I2c, Operation};
-use esp_idf_svc::hal::gpio::{Input, InputPin, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{Input, InputPin, InterruptType, PinDriver, Pull};
+use esp_idf_svc::hal::task::notification::Notifier;
 use esp_idf_svc::hal::i2c::{I2cDriver, I2cError};
 use log::{info, warn};
 use std::cell::RefCell;
+use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -27,6 +29,7 @@ const TOUCH_ADDR: u8 = 0x15;
 const REG_STATUS: u8 = 0x00;
 const REG_CHIP_ID: u8 = 0xA7;
 const REG_DIS_AUTOSLEEP: u8 = 0xFE;
+const REG_SLEEP: u8 = 0xE5;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TouchPoint {
@@ -51,6 +54,21 @@ impl Touch {
         // CST8xx parts stop answering I2C while asleep; keep it awake (ignored if unsupported)
         let _ = bus.write(TOUCH_ADDR, &[REG_DIS_AUTOSLEEP, 0x01]);
         Self { bus, last: TouchPoint::default(), errors: 0 }
+    }
+
+    /// Stop scanning for touches until [`wake`](Self::wake).
+    pub fn sleep(&mut self) {
+        let _ = self.bus.write(TOUCH_ADDR, &[REG_SLEEP, 0x03]);
+        self.last = TouchPoint::default();
+    }
+
+    /// Call after the controller's reset line was pulsed, which is what ends its sleep.
+    pub fn wake(&mut self) {
+        let mut id = [0u8];
+        if let Err(e) = self.bus.write_read(TOUCH_ADDR, &[REG_CHIP_ID], &mut id) {
+            warn!("touch controller didn't wake: {e:?}");
+        }
+        let _ = self.bus.write(TOUCH_ADDR, &[REG_DIS_AUTOSLEEP, 0x01]);
     }
 
     /// Read the current touch state (a failed read counts as "not touching").
@@ -111,6 +129,39 @@ impl Buttons {
         let a = PinDriver::input(a, Pull::Up)?;
         let b = PinDriver::input(b, Pull::Up)?;
         Ok(Self { a, b, ka: Key::default(), kb: Key::default(), combo: false, both_since: None, both_fired: false })
+    }
+
+    /// Have a press of either button wake the dozing chip and notify the render thread through
+    /// `wake`. Call once, on that thread; [`watch`](Self::watch) arms it for one press.
+    pub fn on_press(&mut self, wake: std::sync::Arc<Notifier>) -> anyhow::Result<()> {
+        use esp_idf_svc::sys::{esp, esp_sleep_enable_gpio_wakeup, gpio_int_type_t_GPIO_INTR_LOW_LEVEL, gpio_wakeup_enable};
+        for pin in [&mut self.a, &mut self.b] {
+            pin.set_interrupt_type(InterruptType::LowLevel)?;
+            let wake = wake.clone();
+            // SAFETY: the callback only notifies a task, and the render thread never ends
+            unsafe {
+                pin.subscribe(move || {
+                    wake.notify_and_yield(NonZeroU32::MIN);
+                })?;
+                esp!(gpio_wakeup_enable(pin.pin() as _, gpio_int_type_t_GPIO_INTR_LOW_LEVEL))?;
+            }
+        }
+        esp!(unsafe { esp_sleep_enable_gpio_wakeup() })?;
+        Ok(())
+    }
+
+    /// Arm the notification for the next press; the driver disarms it each time it fires.
+    pub fn watch(&mut self) {
+        for pin in [&mut self.a, &mut self.b] {
+            if let Err(e) = pin.enable_interrupt() {
+                warn!("button interrupt: {e}");
+            }
+        }
+    }
+
+    /// Ignore the press in progress: no click or hold comes from it.
+    pub fn swallow(&mut self) {
+        self.combo = true;
     }
 
     pub fn state(&self) -> (bool, bool) {

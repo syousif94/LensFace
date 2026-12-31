@@ -1,23 +1,22 @@
-//! Speaker playback: speech is queued as 16 kHz mono and a thread feeds it to the codec, noting how
-//! loud each moment is and when it will be heard so the mouth can move with it.
+//! Speaker playback: speech is queued as 16 kHz mono and the audio thread (`mic.rs`) takes it block by
+//! block as it reads the microphone, so the echo canceller knows what was played. Each moment's
+//! loudness is noted with the time it will be heard, so the mouth can move with it.
 
-use crate::mic::{Tx, RATE};
-use anyhow::Result;
+use crate::mic::RATE;
 use face_core::audio::VoiceLevel;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const CHUNK: usize = RATE as usize / 50;
-const CHUNK_TIME: Duration = Duration::from_millis(20);
 /// Queued before playback starts, to ride out network hiccups.
 const PREBUFFER: usize = RATE as usize * 3 / 10;
 const QUEUE: usize = RATE as usize * 10;
-/// From writing a sample to hearing it, with the DMA buffers set up in `mic.rs`.
+/// From handing a sample to the codec to hearing it, with the DMA buffers set up in `mic.rs`.
 const LATENCY: Duration = Duration::from_millis(190);
-/// Silence while the amplifier turns on, and to push the last words out of the DMA buffers.
-const LEAD: usize = 5;
-const TAIL: usize = 15;
+/// Silence while the amplifier turns on, and to push the last words out of the DMA buffers, in samples.
+const LEAD: usize = 5 * CHUNK;
+const TAIL: usize = 15 * CHUNK;
 
 #[derive(Default)]
 struct Queue {
@@ -25,6 +24,13 @@ struct Queue {
     /// Nothing more is coming.
     ended: bool,
     playing: bool,
+    /// Enough is queued and the sound is going out.
+    started: bool,
+    /// Silence still to play before the sound, and silence played after it.
+    lead: usize,
+    tail: usize,
+    /// When the next sample handed over will be heard.
+    clock: Option<Instant>,
     mouth: VecDeque<(Instant, VoiceLevel)>,
     level: VoiceLevel,
 }
@@ -37,14 +43,10 @@ impl Speaker {
         self.0 .0.lock().unwrap()
     }
 
-    pub fn start(&self, tx: Tx) -> Result<()> {
-        let s = self.clone();
-        crate::spawn_psram("speaker", 6 * 1024, move || s.run(tx))
-    }
-
     /// Start a new utterance.
     pub fn begin(&self) {
         *self.lock() = Queue { pcm: VecDeque::with_capacity(QUEUE + 4096), playing: true, ..Default::default() };
+        self.0 .1.notify_all();
     }
 
     /// Queue audio, waiting for room. False once playback was stopped.
@@ -98,44 +100,46 @@ impl Speaker {
         q.playing.then_some(q.level)
     }
 
-    fn run(&self, mut tx: Tx) {
-        let mut clock = Instant::now();
-        loop {
-            {
-                let mut q = self.lock();
-                while !(q.playing && (q.ended || q.pcm.len() >= PREBUFFER)) {
-                    q = self.0 .1.wait(q).unwrap();
-                }
+    /// The next block for the codec: queued sound, or silence. Called by the audio thread for every
+    /// block it reads from the microphone.
+    pub fn pull(&self, out: &mut [i16]) {
+        out.fill(0);
+        let mut q = self.lock();
+        if !q.playing {
+            return;
+        }
+        if !q.started {
+            if !(q.ended || q.pcm.len() >= PREBUFFER) {
+                return;
             }
-            (0..LEAD).for_each(|_| tx.play(&[0; CHUNK]));
-            let ended = loop {
-                let mut chunk = [0i16; CHUNK];
-                {
-                    let mut q = self.lock();
-                    clock = clock.max(Instant::now() + LATENCY);
-                    let n = q.pcm.len().min(CHUNK);
-                    if n == 0 {
-                        q.mouth.push_back((clock, VoiceLevel::default()));
-                        break q.ended;
-                    }
-                    for (d, s) in chunk.iter_mut().zip(q.pcm.drain(..n)) {
-                        *d = s;
-                    }
-                    q.mouth.push_back((clock, VoiceLevel::of(&chunk)));
-                    clock += CHUNK_TIME;
-                    self.0 .1.notify_all();
-                }
-                tx.play(&chunk);
-            };
-            if ended {
-                (0..TAIL).for_each(|_| tx.play(&[0; CHUNK]));
-                let mut q = self.lock();
-                // a new utterance may have begun meanwhile
-                if q.ended {
+            q.started = true;
+            q.lead = LEAD;
+        }
+        let lead = q.lead.min(out.len());
+        q.lead -= lead;
+        let n = q.pcm.len().min(out.len() - lead);
+        for (d, s) in out[lead..].iter_mut().zip(q.pcm.drain(..n)) {
+            *d = s;
+        }
+        let per = |samples: usize| Duration::from_micros(samples as u64 * 1_000_000 / RATE as u64);
+        let mut clock = q.clock.unwrap_or_else(Instant::now).max(Instant::now() + LATENCY) + per(lead);
+        for part in out[lead..lead + n].chunks(CHUNK) {
+            q.mouth.push_back((clock, VoiceLevel::of(part)));
+            clock += per(part.len());
+        }
+        q.clock = Some(clock);
+        if lead + n < out.len() {
+            q.mouth.push_back((clock, VoiceLevel::default()));
+            if q.ended {
+                q.tail += out.len() - lead - n;
+                if q.tail >= TAIL {
                     *q = Queue::default();
-                    self.0 .1.notify_all();
                 }
+            } else if lead == 0 {
+                // ran dry before the rest arrived: wait for a little more than one block
+                q.started = false;
             }
         }
+        self.0 .1.notify_all();
     }
 }

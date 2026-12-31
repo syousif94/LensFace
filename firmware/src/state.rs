@@ -23,6 +23,8 @@ pub enum Cmd {
     Working(Option<String>),
     /// badge glyph, title, body, auto-dismiss seconds (None = stays until replaced)
     Alert(AlertIcon, String, String, Option<f32>),
+    /// Sleep (true) or wake, as the left button does.
+    Sleep(bool),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +37,12 @@ pub enum NetCmd {
     SavePlanner,
     /// The same for the time zone.
     SaveZone,
+    /// The link to the saved network dropped or a join failed (from the Wi-Fi driver).
+    Dropped,
+    /// The saved network gave the face an address.
+    GotIp,
+    /// The face went to sleep or woke; the radio follows.
+    Power,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -64,6 +72,15 @@ pub struct Shared {
     pub busy: AtomicBool,
     /// New firmware is being written, so a chat can't start.
     pub updating: AtomicBool,
+    /// The speaker, for the tuning endpoints.
+    #[cfg(feature = "capture")]
+    pub speaker: Mutex<Option<crate::speaker::Speaker>>,
+    /// The wake word was said while no chat was on; the render loop starts one.
+    pub woken: AtomicBool,
+    /// A chat went hands-free (the wake word started or interrupted it); the render loop buzzes once.
+    pub buzz: AtomicBool,
+    /// The screen is asleep, so everything that can be is switched off (see `power.rs`).
+    pub asleep: AtomicBool,
     pub update: Mutex<crate::ota::Update>,
 }
 
@@ -82,6 +99,11 @@ impl Shared {
             time_synced: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             updating: AtomicBool::new(false),
+            #[cfg(feature = "capture")]
+            speaker: Mutex::new(None),
+            woken: AtomicBool::new(false),
+            buzz: AtomicBool::new(false),
+            asleep: AtomicBool::new(false),
             update: Mutex::new(Default::default()),
         }
     }
@@ -140,15 +162,18 @@ impl Shared {
         if ssid.is_empty() || ssid.len() > 32 || pass.len() > 64 {
             anyhow::bail!("SSID must be 1-32 characters and the password at most 64");
         }
-        let pass = {
+        let (pass, same) = {
             let st = self.settings.lock().unwrap();
-            if pass.is_empty() && st.ssid == ssid { st.pass.clone() } else { pass.to_string() }
+            (if pass.is_empty() && st.ssid == ssid { st.pass.clone() } else { pass.to_string() }, st.ssid == ssid)
         };
-        self.store.save_wifi(ssid, &pass)?;
+        self.store.save_wifi(ssid, &pass, same)?;
         {
             let mut st = self.settings.lock().unwrap();
             st.ssid = ssid.to_string();
             st.pass = pass;
+            if !same {
+                st.channel = None;
+            }
         }
         Ok(())
     }

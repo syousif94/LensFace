@@ -156,6 +156,10 @@ pub struct FaceConfig {
     /// Keep the setup hotspot up after joining Wi-Fi.
     #[serde(rename = "apAlways")]
     pub ap_always: bool,
+    /// Saying "lens" starts a chat, or interrupts the answer.
+    pub wake: bool,
+    /// How easily the wake word is heard, 0..1; 0.5 is as trained.
+    pub sens: f32,
 }
 
 impl Default for FaceConfig {
@@ -218,6 +222,8 @@ impl Default for FaceConfig {
             brightness: 0.8,
             volume: 0.8,
             ap_always: true,
+            wake: true,
+            sens: 0.5,
         }
     }
 }

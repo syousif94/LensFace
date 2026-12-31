@@ -10,8 +10,7 @@
    PICTURE: the live face itself, large, in a 3D-tilting bezel.
    COLOUR and TYPE: near-black bench, white face, one cyan accent; Space Grotesk + Inter.
    LAYOUT: device left/top, controls in a calm column beside or below. */
-:root{color-scheme:light dark;--bg:light-dark(#e9ecef,#0c0e11);--panel:light-dark(#ffffff,#15181d);--ink:light-dark(#111418,#e8ebef);--mute:light-dark(#5b6470,#8a94a0);--line:light-dark(#d5dae0,#262b33);--acc:#14b8d4}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:dark;--bg:#090a0c;--panel:#111317;--ink:#dfe3e8;--mute:#7d8794;--line:#20252d;--field:#0b0d10;--acc:#14b8d4}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
 h1{font:600 clamp(24px,3vw,34px)/1.05 "Space Grotesk",sans-serif;margin:0 0 4px;text-wrap:balance}
@@ -20,7 +19,7 @@ h2{font:600 15px/1.2 "Space Grotesk",sans-serif;margin:0 0 10px}
 @media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
 .stage{position:sticky;top:16px;display:flex;flex-direction:column;align-items:center;gap:12px}
 @media(max-width:860px){.stage{position:static}}
-.bench{width:100%;aspect-ratio:1/1;max-width:560px;display:grid;place-items:center;border-radius:20px;background:radial-gradient(circle at 50% 45%,light-dark(#f6f7f9,#1a1e24),light-dark(#d9dde2,#08090b) 75%);perspective:900px;touch-action:none;cursor:grab;user-select:none}
+.bench{width:100%;aspect-ratio:1/1;max-width:560px;display:grid;place-items:center;border-radius:20px;background:radial-gradient(circle at 50% 45%,#1a1e24,#08090b 75%);perspective:900px;touch-action:none;cursor:grab;user-select:none}
 .bench:active{cursor:grabbing}
 .device{width:var(--dev,72%);aspect-ratio:1/1;border-radius:50%;padding:5.5%;background:linear-gradient(145deg,#3a3f47,#0d0f12 60%,#262a30);box-shadow:0 30px 60px -20px rgba(0,0,0,.6),inset 0 1px 1px rgba(255,255,255,.25);transform-style:preserve-3d;will-change:transform}
 .device canvas{width:100%;height:100%;border-radius:50%;display:block;background:#000;box-shadow:0 0 0 2px #000}
@@ -35,16 +34,16 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .checks{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px}
 .checks label{display:flex;gap:6px;align-items:center;font-size:13.5px;min-height:32px;cursor:pointer}
 input[type=checkbox]{accent-color:var(--acc);width:17px;height:17px}
-button,select{font:500 14px Inter,sans-serif;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:light-dark(#f2f4f6,#1d2128);color:var(--ink);cursor:pointer}
+button,select{font:500 14px Inter,sans-serif;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:#1d2128;color:var(--ink);cursor:pointer}
 button.pri{background:var(--acc);border-color:var(--acc);color:#041318}
 button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .vis{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;margin-top:10px}
 .vis button{padding:0 6px;font-size:12.5px}
 .vis button.on{border-color:var(--acc);color:var(--acc)}
-textarea{width:100%;font:16px/1.4 Inter,sans-serif;border-radius:10px;border:1px solid var(--line);background:light-dark(#fafbfc,#0f1216);color:var(--ink);padding:10px;resize:vertical;min-height:70px}
+textarea{width:100%;font:16px/1.4 Inter,sans-serif;border-radius:10px;border:1px solid var(--line);background:#0f1216;color:var(--ink);padding:10px;resize:vertical;min-height:70px}
 .now{font:600 13px "Space Grotesk",sans-serif;color:var(--acc);min-height:20px;margin-top:8px}
-pre{overflow-x:auto;background:light-dark(#f4f6f8,#0f1216);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;max-height:260px;margin:10px 0 0}
+pre{overflow-x:auto;background:#0f1216;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;max-height:260px;margin:10px 0 0}
 details summary{cursor:pointer;font:600 15px "Space Grotesk",sans-serif}
 details p,details li{font-size:13.5px;color:var(--mute)}
 .note{font-size:12.5px;color:var(--mute);margin:6px 0 0}
@@ -54,7 +53,7 @@ input[type=color]{width:100%;height:40px;border:1px solid var(--line);border-rad
 input[type=color]:disabled{opacity:.45;cursor:default}
 .expr{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
 .fld{display:grid;gap:4px;margin-top:10px}.fld label{font-size:13px;color:var(--mute)}
-input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-height:40px;border-radius:10px;border:1px solid var(--line);background:light-dark(#fafbfc,#0f1216);color:var(--ink);padding:0 10px}
+input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-height:40px;border-radius:10px;border:1px solid var(--line);background:#0f1216;color:var(--ink);padding:0 10px}
 .expr button.on{background:var(--acc);border-color:var(--acc);color:#041318}
 .status{font-size:13px;color:var(--acc);min-height:18px;margin-top:8px}
 .status.err{color:#e5484d}
@@ -65,6 +64,56 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
 .items small{display:block;font-size:12.5px;color:#d98a00;margin-top:2px}
 .items small.err{color:#e5484d}
 @media(prefers-reduced-motion:reduce){.device{transition:none}}
+
+/* dense: an instrument panel, small type, tight rows, figures in a fixed-width face */
+body{font-size:13px;line-height:1.4}
+h1{font-size:20px;letter-spacing:-.01em}
+h2{font:600 11px/1 Inter,system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--mute);margin:0 0 8px}
+h3{font:600 11px/1 Inter,system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--mute);margin:14px 0 6px;padding-top:12px;border-top:1px solid var(--line)}
+.wrap{gap:18px;padding:16px max(2vw,12px);grid-template-columns:minmax(0,1fr) minmax(0,440px);max-width:1100px}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.panel{gap:8px}
+.card{border-radius:8px;padding:12px}
+.bench{border-radius:10px}
+.row{grid-template-columns:7em minmax(0,1fr) 3.4em;gap:8px;min-height:26px}
+.row label,.fld label,.colors label,.checks label{font-size:12px}
+.row output,th,td,.devline,#fwStatus{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+input[type=range]{height:20px}
+input[type=checkbox]{width:14px;height:14px}
+.checks label{min-height:24px}
+button,select{font-size:12px;min-height:28px;padding:0 10px;border-radius:6px;background:#191d23}
+button:hover:not(:disabled){border-color:#3a424d}
+button:disabled{opacity:.45;cursor:default}
+.btns{gap:6px;margin-top:8px}
+input[type=text],input[type=password]{font-size:13px;min-height:30px;border-radius:6px;padding:0 8px;background:var(--field)}
+textarea{font-size:13px;border-radius:6px;padding:8px;background:var(--field)}
+@media(pointer:coarse){input[type=text],input[type=password],textarea{font-size:16px}button,select{min-height:36px}}
+input[type=color]{height:30px;border-radius:6px;padding:2px}
+.fld{margin-top:8px;gap:3px}
+.note{font-size:11.5px;margin-top:6px}
+.status{font-size:12px;min-height:16px;margin-top:6px}
+.devline{color:var(--mute);margin:0}
+.steps{margin:0;padding-left:1.3em;font-size:12px}
+.steps li{margin:4px 0}
+.bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--acc)}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+th,td{text-align:left;padding:4px 8px 4px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+td:first-child{font-family:inherit;font-size:12px}
+td+td,th{white-space:nowrap}
+.status:empty{display:none}
+th{font-weight:500;color:var(--mute)}
+.pair{display:grid;grid-template-columns:4.5em minmax(0,1fr);align-items:center;gap:8px;margin-top:6px}
+.pair label{font-size:12px;color:var(--mute)}
+.pair select{width:100%}
+.step{display:grid;grid-template-columns:1.4em minmax(0,1fr) auto 5.2em;align-items:center;gap:8px;min-height:36px;border-top:1px solid var(--line)}
+.step:first-of-type{border-top:0}
+.step b{color:var(--mute);font:600 11px ui-monospace,Menlo,monospace}
+.step output{font:11.5px ui-monospace,Menlo,monospace;color:var(--mute)}
+.step button{width:100%}
+.tag{float:right;letter-spacing:0;text-transform:none;font-weight:500;color:var(--acc)}
+details.more>summary{font:600 11px/1 Inter,system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--mute);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+details.more[open]>summary{margin-bottom:8px;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -78,13 +127,70 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
 
   <div class="panel">
     <div>
-      <h1>LensFace setup</h1>
-      <div class="note">Changes show on the face as you make them and are saved on the device. The preview on this page uses the same settings.</div>
+      <h1>LensFace</h1>
+      <div class="devline" id="devStatus">Looking for the face...</div>
     </div>
 
     <div class="card">
+      <h2>Display</h2>
+      <div class="row"><label for="cBg">Background</label><input type="color" id="cBg" value="#000000"><output></output></div>
+    </div>
+
+    <div class="card">
+      <h2>Wi-Fi</h2>
+      <div class="btns" style="margin-top:0"><button id="scan">Scan</button><select id="nets" aria-label="Networks found"><option value="">Networks found</option></select></div>
+      <div class="fld"><label for="ssid">Network</label><input type="text" id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="fld"><label for="wpass">Password</label><input type="password" id="wpass" autocomplete="off"></div>
+      <div class="btns"><button class="pri" id="wsave">Connect</button><button id="wforget">Forget</button></div>
+      <div class="status" id="wstat" role="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>OpenRouter key</h2>
+      <input type="password" id="orkey" placeholder="sk-or-v1-..." autocomplete="off" aria-label="API key">
+      <div class="btns"><button class="pri" id="orsave">Save</button><button id="orclear">Remove</button></div>
+      <div class="status" id="orstat" role="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>Models</h2>
+      <div class="pair"><label for="mChat">Chat</label><select id="mChat"></select></div>
+      <div class="pair"><label for="mFilter">Filter</label><input type="text" id="mFilter" placeholder="claude, llama, :free" autocomplete="off"></div>
+      <div class="pair"><label for="mStt">Listen</label><select id="mStt"></select></div>
+      <div class="pair"><label for="mTts">Speak</label><select id="mTts"></select></div>
+      <div class="pair"><label for="mVoice">Voice</label><select id="mVoice"><option value="">Default</option></select></div>
+      <div class="btns"><button id="mLoad">Load list</button><button class="pri" id="mSave">Save</button></div>
+      <div class="status" id="mstat" role="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>Wake word</h2>
+      <div class="checks"><label><input type="checkbox" id="wake" checked> Wake on "lens"</label></div>
+      <div class="row"><label for="sens">Sensitivity</label><input type="range" id="sens" min="0" max="1" step="0.05" value="0.5"><output data-for="sens"></output></div>
+    </div>
+
+    <div class="card">
+      <h2>Voice training <span class="tag" id="tuned"></span></h2>
+      <div class="step"><b>1</b><span>Say "lens" every 2 s</span><output id="nWords">0 / 30</output><button id="recWord">Record</button></div>
+      <div class="step"><b>2</b><span>Talk normally</span><output id="nTalk">0 s</output><button id="recTalk">Record</button></div>
+      <div class="step"><b>3</b><span id="verdict">Train in this browser</span><output></output><button class="pri" id="train" disabled>Train</button></div>
+      <div class="bar" id="bar" hidden><i></i></div>
+      <div class="status" id="tstat" role="status"></div>
+      <div id="result" hidden>
+        <table>
+          <thead><tr><th></th><th>Before</th><th>After</th></tr></thead>
+          <tbody id="resultRows"></tbody>
+        </table>
+        <div class="btns"><button class="pri" id="use">Save to face</button></div>
+      </div>
+      <div class="btns"><button id="untune" hidden>Reset to original</button></div>
+    </div>
+
+    <details class="more">
+      <summary>More settings</summary>
+      <div class="panel">
+    <div class="card">
       <h2>Device</h2>
-      <div class="devline" id="devStatus">Looking for the face...</div>
       <div class="row"><label for="brightness">Brightness</label><input type="range" id="brightness" min="0.05" max="1" step="0.01" value="0.8"><output data-for="brightness"></output></div>
       <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="1" step="0.01" value="0.8"><output data-for="volume"></output></div>
       <div class="checks">
@@ -92,37 +198,12 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       </div>
       <div class="devline" id="fwStatus"></div>
       <div class="btns"><button id="update">Check for updates</button><button id="reboot">Restart</button></div>
-      <p class="note">With an OpenRouter key saved and Wi-Fi connected, press the right button and talk; the face shows your words as you speak. Press it again to send them. It answers out loud, then listens for the next question until you press the left button. Left button: end a chat, sleep or wake the screen, or hold it for the menu.</p>
     </div>
 
     <div class="card">
       <h2>Notes &amp; reminders</h2>
       <ul class="items" id="notes"></ul>
-      <p class="note" id="notesNote">Ask the face to note something or to remind you. The same list is at <a href="/api/notes">/api/notes</a> as JSON.</p>
-    </div>
-
-    <div class="card">
-      <h2>Wi-Fi</h2>
-      <div class="btns" style="margin-top:0"><button id="scan">Scan</button><select id="nets" aria-label="Networks found"><option value="">Networks found</option></select></div>
-      <div class="fld"><label for="ssid">Network name</label><input type="text" id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-      <div class="fld"><label for="wpass">Password</label><input type="password" id="wpass" autocomplete="off"></div>
-      <div class="btns"><button class="pri" id="wsave">Save &amp; connect</button><button id="wforget">Forget network</button></div>
-      <div class="status" id="wstat" role="status"></div>
-    </div>
-
-    <div class="card">
-      <h2>OpenRouter</h2>
-      <div class="fld"><label for="orkey">API key</label><input type="password" id="orkey" placeholder="sk-or-v1-..." autocomplete="off"></div>
-      <div class="btns"><button class="pri" id="orsave">Save &amp; check key</button><button id="orclear">Remove key</button></div>
-      <div class="status" id="orstat" role="status"></div>
-      <div class="fld"><label for="mChat">Chat model</label><select id="mChat"></select></div>
-      <div class="fld"><label for="mFilter">Filter chat models</label><input type="text" id="mFilter" placeholder="e.g. claude, llama, :free" autocomplete="off"></div>
-      <div class="fld"><label for="mStt">Speech to text</label><select id="mStt"></select></div>
-      <div class="fld"><label for="mTts">Text to speech</label><select id="mTts"></select></div>
-      <div class="fld"><label for="mVoice">Voice</label><select id="mVoice"><option value="">Default</option></select></div>
-      <div class="btns"><button id="mLoad">Load models</button><button class="pri" id="mSave">Save models</button></div>
-      <div class="status" id="mstat" role="status"></div>
-      <p class="note">The face fetches the model lists itself, so it needs to be on your Wi-Fi first. Anything left unset uses Whisper Large v3 Turbo to listen, Claude Haiku 5.5 to answer and Kokoro 82M to speak. The live transcript sends your speech several times as it grows, so transcription is billed for more than you said.</p>
+      <p class="note" id="notesNote" hidden>Ask the face to note something or to remind you. The same list is at <a href="/api/notes">/api/notes</a> as JSON.</p>
     </div>
 
     <div class="card">
@@ -136,7 +217,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       <div class="row"><label for="rate">Rate</label><input type="range" id="rate" min="0.5" max="1.8" step="0.05" value="1"><output data-for="rate"></output></div>
       <div class="now" id="now">REST</div>
       <div class="vis" id="vis"></div>
-      <p class="note">Tap a mouth shape to hold it. The text is mapped to visemes with simple spelling rules and re-synced at each spoken word.</p>
     </div>
 
     <div class="card">
@@ -148,7 +228,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
         <button data-e="tired">Tired</button>
         <button data-e="bored">Bored</button>
       </div>
-      <p class="note">Each one loops until you pick another. Speech still drives the mouth while an expression is on; the eyelids and gaze keep the mood.</p>
     </div>
 
     <div class="card">
@@ -171,7 +250,7 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
         <button id="aplay" disabled>Play file</button>
         <input type="file" id="afile" accept="audio/*" hidden>
       </div>
-      <p class="note" id="anote">Each eye collapses like a blink and opens as a waveform in the eye colour, following the IMU like the eyes do. The page can't use the microphone, so drive it with the simulated voice or play an audio file.</p>
+      <p class="note" id="anote"></p>
     </div>
 
     <div class="card">
@@ -191,7 +270,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
         <label>Iris<input type="color" id="cIris" value="#563d00"></label>
         <label>Cut-out corner<select id="cuc"><option value="tr">Top right</option><option value="tl" selected>Top left</option><option value="to">Top outer</option><option value="ti">Top inner</option></select></label>
       </div>
-      <p class="note">The iris is a wide oval resting at the bottom of the eye; the cut-out is a disc centred on the eye's edge at a top corner, biting a notch through to the background. Both slide with the IMU on their own springs.</p>
     </div>
 
     <div class="card">
@@ -214,7 +292,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       <div class="colors">
         <label>Alert icon<input type="color" id="cAlert" value="#ff9f0a"></label>
       </div>
-      <p class="note">Loading slides the face up and the dog watches the spinner. Alert slides it down and the eyes perk up at the banner. UI is drawn flat, on top of the lens.</p>
     </div>
 
     <div class="card">
@@ -258,7 +335,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       <div class="row"><label for="my">Mouth height</label><input type="range" id="my" min="0.1" max="0.5" step="0.005" value="0.345"><output data-for="my"></output></div>
       <div class="row"><label for="ms">Mouth size</label><input type="range" id="ms" min="0.5" max="1.8" step="0.01" value="0.87"><output data-for="ms"></output></div>
       <div class="colors">
-        <label>Background<input type="color" id="cBg" value="#000000"></label>
         <label>Eyes<input type="color" id="cEye" value="#ffffff"></label>
         <label>Mouth<input type="color" id="cMouth" value="#ffffff" disabled></label>
       </div>
@@ -271,7 +347,6 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
 
     <div class="card">
       <h2>Config file</h2>
-      <p class="note" style="margin:0">Download the face settings to keep a copy or move them to another face.</p>
       <div class="btns">
         <button id="dlCfg">Download config</button>
         <button id="loadCfg">Load config…</button>
@@ -282,6 +357,8 @@ input[type=text],input[type=password]{width:100%;font:16px Inter,sans-serif;min-
       <div class="status" id="status" role="status"></div>
       <pre id="code" hidden></pre>
     </div>
+      </div>
+    </details>
 
   </div>
 </div>
@@ -293,7 +370,7 @@ const cv = $('scr'); let ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = off.height = 466; const octx = off.getContext('2d');
 const hexRgb = h => { const n = parseInt(h.slice(1),16); return [n>>16&255, n>>8&255, n&255]; };
 const P = {};
-const ids = ['pitch','yaw','roll','gain','mpar','k','ca','vig','glare','er','ex','ey','my','ms','rate','slide','oscale','irs','ira','irr','irt','cus','cud','cut','ew','lt','lb','lti','lbars','lsens','lheight','lglow','brightness','volume'];
+const ids = ['pitch','yaw','roll','sens','gain','mpar','k','ca','vig','glare','er','ex','ey','my','ms','rate','slide','oscale','irs','ira','irr','irt','cus','cud','cut','ew','lt','lb','lti','lbars','lsens','lheight','lglow','brightness','volume'];
 const fmt = v => (Math.abs(v) >= 10 ? Math.round(v) : (+v).toFixed(Math.abs(v) < 0.1 && v != 0 ? 3 : 2));
 function readAll(){ for (const id of ids){ P[id] = parseFloat($(id).value); const o=document.querySelector(`output[data-for="${id}"]`); if(o) o.textContent = ['pitch','yaw','roll'].includes(id) ? Math.round(P[id])+'°' : fmt(P[id]); } }
 ids.forEach(id => $(id).addEventListener('input', readAll)); readAll();
@@ -727,7 +804,7 @@ async function copyText(t, label){ try{ await navigator.clipboard.writeText(t); 
 
 // ---- Config: saved on the device (debounced), download, load, reset
 const S_RANGES = ids.filter(i=>!['pitch','yaw','roll'].includes(i));
-const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways'];
+const S_CHECKS = ['level','springback','wobble','show3d','idle','blink','grid','outline','voice','mlink','ovSpin','ovText','adis','iris','cutout','lsim','apAlways','wake'];
 const S_TEXT = ['res','size','cBg','cEye','cMouth','cAlert','cIris','cuc','lstyle','cGlow','cGlow2','txt','ldTxt','alTitle','alBody'];
 function getCfg(){ const c={app:'lensface',version:1};
   S_RANGES.forEach(i=>c[i]=+$(i).value); S_CHECKS.forEach(i=>c[i]=$(i).checked); S_TEXT.forEach(i=>c[i]=$(i).value); c.expr=expr; return c; }
@@ -793,6 +870,8 @@ function showDevice(d){
   if (n.ap_on) parts.push('hotspot ' + n.ap_ssid);
   $('devStatus').textContent = parts.join(' · ');
   deviceOnline = !!n.sta_ip;
+  $('tuned').textContent = d.wake_tuned ? 'Tuned to you' : 'Original';
+  $('untune').hidden = !d.wake_tuned;
   const u = d.update || {}, v = 'Firmware ' + d.version;
   $('fwStatus').textContent = ({
     checking: v + ' · looking for updates...',
@@ -816,7 +895,7 @@ function showNotes(l){
   $('notes').hidden = !items.length;
 }
 let deviceOnline = false, savedSsid = '';
-const passHint = () => { $('wpass').placeholder = savedSsid && $('ssid').value.trim() === savedSsid ? 'Saved — leave blank to keep it' : ''; };
+const passHint = () => { $('wpass').placeholder = savedSsid && $('ssid').value.trim() === savedSsid ? 'Saved' : ''; };
 $('ssid').addEventListener('input', passHint);
 async function refresh(first){
   try {
@@ -826,7 +905,7 @@ async function refresh(first){
       if (s.config && Object.keys(s.config).length) applyCfg(s.config);
       const m = s.device.models || {};
       keepSel('mChat', m.chat); keepSel('mStt', m.stt); keepSel('mTts', m.tts); keepSel('mVoice', m.voice);
-      stat('orstat', s.device.has_key ? 'Key saved (' + s.device.key_hint + ')' : 'No key saved yet');
+      stat('orstat', s.device.has_key ? 'Key saved (' + s.device.key_hint + ')' : 'No key');
       if (s.device.net && s.device.net.sta_ssid){ $('ssid').value = s.device.net.sta_ssid; savedSsid = s.device.net.sta_ssid; passHint(); }
     }
     // the device menu can change the background, and saves from here send every setting
@@ -925,6 +1004,114 @@ $('mSave').onclick = async () => {
   try { await post('/api/openrouter/models', {chat: $('mChat').value, stt: $('mStt').value, tts: $('mTts').value, voice: $('mVoice').value}); stat('mstat', 'Models saved'); }
   catch(e){ stat('mstat', e.message, true); }
 };
+
+// ---- Teach it your voice. The tuner is the face's own wake word code, compiled to WebAssembly, in a
+// worker so the page stays live while it trains.
+const TUNER = `
+let x, ready;
+const put = b => { const p = x.alloc(b.length); new Uint8Array(x.memory.buffer, p, b.length).set(b); return p; };
+const res = w => new Uint8Array(x.memory.buffer, x.result_ptr(w), x.result_len(w)).slice();
+const txt = w => new TextDecoder().decode(res(w));
+const get = async u => { const r = await fetch(u, {cache: 'no-store'}); if (!r.ok) throw new Error(u + ': HTTP ' + r.status); return new Uint8Array(await r.arrayBuffer()); };
+async function start(origin){
+  const [wasm, model, bundle] = await Promise.all(['/lens-tune.wasm', '/api/wake/model', '/lens-bundle.bin'].map(u => get(origin + u)));
+  x = (await WebAssembly.instantiate(wasm, {})).instance.exports;
+  const pm = put(model), pb = put(bundle);
+  const bad = x.start(pm, model.length, pb, bundle.length);
+  x.free(pm, model.length); x.free(pb, bundle.length);
+  if (bad) throw new Error(txt(2));
+}
+onmessage = async e => {
+  const {id, op, data, origin} = e.data;
+  try {
+    await (ready = ready || start(origin));
+    let out;
+    if (op === 'take' || op === 'talk'){
+      const p = put(data), n = x[op](p, data.length); x.free(p, data.length);
+      if (n < 0) throw new Error(txt(2));
+      out = n;
+    } else if (op === 'train'){
+      if (x.train()) throw new Error(txt(2));
+      out = {report: JSON.parse(txt(0)), tail: res(1)};
+    }
+    postMessage({id, out});
+  } catch(err){ if (!x) ready = null; postMessage({id, error: err.message}); }
+};`;
+let worker, calls = {}, callId = 0;
+function tuner(op, data){
+  if (!worker){
+    worker = new Worker(URL.createObjectURL(new Blob([TUNER], {type: 'text/javascript'})));
+    worker.onmessage = e => { const c = calls[e.data.id]; delete calls[e.data.id]; e.data.error ? c[1](new Error(e.data.error)) : c[0](e.data.out); };
+  }
+  return new Promise((ok, no) => { calls[++callId] = [ok, no]; worker.postMessage({id: callId, op, data, origin: location.origin}); });
+}
+const got = {words: 0, takes: 0, talk: 0};
+let busy = false, tail = null;
+function teachButtons(){
+  $('recWord').disabled = $('recTalk').disabled = busy;
+  $('train').disabled = busy || got.words < 12 || !got.talk;
+}
+function progress(secs){
+  const bar = $('bar'), fill = bar.firstElementChild, t0 = performance.now();
+  bar.hidden = false;
+  const tick = () => { const f = Math.min(1, (performance.now() - t0) / (secs * 1000)); fill.style.width = (f * 100) + '%'; if (f < 1 && !bar.hidden) requestAnimationFrame(tick); };
+  tick();
+  return () => { bar.hidden = true; fill.style.width = '0'; };
+}
+async function record(kind){
+  const secs = 20;
+  busy = true; teachButtons(); $('result').hidden = true;
+  stat('tstat', 'Recording...');
+  const done = progress(secs);
+  try {
+    const r = await fetch('/api/teach/record?secs=' + secs, {cache: 'no-store'});
+    if (!r.ok){ let j = null; try { j = await r.json(); } catch(e){} throw new Error((j && j.error) || ('HTTP ' + r.status)); }
+    const pcm = new Uint8Array(await r.arrayBuffer());
+    done();
+    stat('tstat', '');
+    const n = await tuner(kind, pcm);
+    if (kind === 'take'){
+      got.words += n;
+      if (!n) stat('tstat', 'No words heard. Speak after the buzz.', true);
+    } else got.talk++;
+    $('nWords').textContent = got.words + ' / 30';
+    $('nTalk').textContent = (got.talk * secs) + ' s';
+  } catch(e){ done(); stat('tstat', e.message, true); }
+  busy = false; teachButtons();
+}
+$('recWord').onclick = () => record('take');
+$('recTalk').onclick = () => record('talk');
+const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '\u2014';
+$('train').onclick = async () => {
+  busy = true; teachButtons(); stat('tstat', 'Training...'); $('verdict').textContent = 'Training...';
+  try {
+    const {report: r, tail: t} = await tuner('train');
+    tail = t;
+    const rows = [
+      ['You', pct(r.before.caught, r.before.tries), pct(r.after.caught, r.after.tries)],
+      ['False wakes', r.before.talk_wakes, r.after.talk_wakes],
+      ['Other voices', pct(r.before.others_yes, 1), pct(r.after.others_yes, 1)],
+      ['Hard sounds', (r.before.others_no * 100).toFixed(1) + '%', (r.after.others_no * 100).toFixed(1) + '%'],
+    ];
+    $('resultRows').replaceChildren(...rows.map(cells => { const tr = document.createElement('tr'); cells.forEach(c => { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); return tr; }));
+    $('verdict').textContent = r.good ? 'Better. Save it.' : r.after.caught <= r.before.caught ? 'No better. Record more.' : 'Better, but wakes more easily.';
+    $('use').classList.toggle('pri', r.good);
+    $('result').hidden = false;
+    stat('tstat', '');
+  } catch(e){ stat('tstat', e.message, true); }
+  busy = false; teachButtons();
+};
+async function putTail(body, done){
+  try {
+    const r = await fetch('/api/wake/tail', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body});
+    let j = null; try { j = await r.json(); } catch(e){}
+    if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    stat('tstat', done); $('result').hidden = true; refresh(false);
+  } catch(e){ stat('tstat', e.message, true); }
+}
+$('use').onclick = () => tail && putTail(tail, 'Saved');
+$('untune').onclick = () => putTail(new Uint8Array(0), 'Reset');
+teachButtons();
 }
 </script>
 </body>

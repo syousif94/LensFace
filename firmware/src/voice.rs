@@ -1,6 +1,10 @@
 //! Voice assistant: transcribes while you talk, asks the chat model, speaks its reply, then listens for
 //! the next question until the chat is ended.
 //!
+//! A chat starts with the right button or with the wake word. Started or interrupted by the wake word
+//! it is hands-free: a question ends at a pause, and the chat ends when nobody says anything for a
+//! while or the model calls its `stop_listening` tool.
+//!
 //! OpenRouter's transcription endpoint takes whole clips, so the live transcript comes from sending
 //! the current stretch of speech again as it grows. Stretches are closed at a pause every few seconds,
 //! which keeps the uploads short.
@@ -34,6 +38,15 @@ const INBOX: usize = SEC * 15;
 const ROUNDS: usize = 6;
 /// Messages of the current chat sent along with each question.
 const HISTORY: usize = 24;
+/// Hands-free: the pause that ends a question, in seconds, and how long to wait for one to begin.
+const PAUSE: f32 = 1.2;
+const WAIT: Duration = Duration::from_secs(8);
+/// How long to wait for the rest of a thought the model took for unfinished before answering what there is.
+const REST_OF_IT: Duration = Duration::from_secs(5);
+/// The buzz that says the wake word was heard is next to the microphone: nothing is kept for this long
+/// after a chat starts, and after an interruption, which the buzz follows a frame later.
+const BUZZ_NEW: Duration = Duration::from_millis(250);
+const BUZZ_CUT: Duration = Duration::from_millis(400);
 const LOCATE_EVERY: Duration = Duration::from_secs(6 * 3600);
 const LOCATE_RETRY: Duration = Duration::from_secs(300);
 
@@ -46,7 +59,24 @@ struct Inbox {
     ended: bool,
     /// A new chat, not a continued one.
     fresh: bool,
+    /// The wake word is in use: questions end at a pause.
+    hands_free: bool,
     pcm: Vec<u8>,
+    /// The model took the last words for half a thought; the next ones are joined to them.
+    unfinished: bool,
+    /// Hands-free, what is said while the model thinks, in case it wants the rest of the thought.
+    held: Vec<u8>,
+    /// Nothing is kept before this moment (the buzz).
+    deaf_until: Option<Instant>,
+}
+
+/// What follows the model's turn: listening for the next question, the end of the chat, or listening
+/// for the rest of this one.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Listen,
+    Stop,
+    More,
 }
 
 /// Last location lookup: the local address it was made from, when, and the result.
@@ -57,10 +87,12 @@ pub struct Voice {
     inbox: Arc<(Mutex<Inbox>, Condvar)>,
     shared: Arc<Shared>,
     pub speaker: Speaker,
+    /// Hears the room all the time, to know how loud it is without anyone speaking.
+    room: Arc<Mutex<Talk>>,
 }
 
 pub fn start(shared: Arc<Shared>, speaker: Speaker) -> Result<Voice> {
-    let voice = Voice { inbox: Default::default(), shared, speaker };
+    let voice = Voice { inbox: Default::default(), shared, speaker, room: Default::default() };
     let v = voice.clone();
     crate::spawn_psram("voice", 24 * 1024, move || v.run())?;
     Ok(voice)
@@ -93,7 +125,41 @@ impl Voice {
         b.turn = b.turn.wrapping_add(1);
         b.busy = true;
         b.fresh = true;
+        b.hands_free = false;
         self.hear(&mut b);
+    }
+
+    /// Start a new chat because the wake word was said.
+    pub fn begin_hands_free(&self) {
+        let mut b = self.lock();
+        b.turn = b.turn.wrapping_add(1);
+        b.busy = true;
+        b.fresh = true;
+        b.hands_free = true;
+        self.nudge(&mut b, BUZZ_NEW);
+        self.hear(&mut b);
+    }
+
+    /// Buzz, and keep the buzz out of the question.
+    fn nudge(&self, b: &mut Inbox, buzz: Duration) {
+        b.deaf_until = Some(Instant::now() + buzz);
+        self.shared.buzz.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The wake word was said (from the audio thread). While thinking or speaking it interrupts, as the
+    /// right button does; with no chat on, the render loop starts one.
+    pub fn heard_name(&self) {
+        let mut b = self.lock();
+        if !b.busy {
+            self.shared.woken.store(true, std::sync::atomic::Ordering::Release);
+        } else if b.ended {
+            b.turn = b.turn.wrapping_add(1);
+            b.hands_free = true;
+            b.unfinished = false;
+            self.speaker.stop();
+            self.nudge(&mut b, BUZZ_CUT);
+            self.hear(&mut b);
+        }
     }
 
     /// Finish the question, or interrupt the answer and listen again in the same chat.
@@ -103,6 +169,7 @@ impl Voice {
             return self.think(&mut b);
         }
         b.turn = b.turn.wrapping_add(1);
+        b.unfinished = false;
         self.speaker.stop();
         self.hear(&mut b);
     }
@@ -118,18 +185,32 @@ impl Voice {
         }
     }
 
-    /// Microphone samples; ignored unless listening.
+    /// Microphone samples; kept only while listening.
     pub fn push(&self, pcm: impl Iterator<Item = i16>) {
+        let pcm: Vec<u8> = pcm.flat_map(i16::to_le_bytes).collect();
+        if !self.speaker.playing() {
+            self.room.lock().unwrap().feed(&pcm);
+        }
         let mut b = self.lock();
+        if b.deaf_until.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
         if b.busy && !b.ended && b.pcm.len() < INBOX {
-            b.pcm.extend(pcm.flat_map(i16::to_le_bytes));
+            b.pcm.extend(pcm);
             self.inbox.1.notify_all();
+        } else if b.busy && b.ended && b.hands_free && !self.speaker.playing() && b.held.len() < INBOX / 2 {
+            b.held.extend(pcm);
         }
     }
 
     fn hear(&self, b: &mut Inbox) {
         b.ended = false;
         b.pcm = Vec::with_capacity(INBOX + 4096);
+        let held = std::mem::take(&mut b.held);
+        if b.unfinished {
+            // what was said while the model decided that the thought wasn't finished
+            b.pcm.extend(held);
+        }
         self.settle();
         self.shared.push(Cmd::Listen(true));
         self.shared.push(Cmd::Caption("Listening...".into()));
@@ -138,10 +219,20 @@ impl Voice {
 
     fn think(&self, b: &mut Inbox) {
         b.ended = true;
+        b.held.clear();
         self.shared.push(Cmd::Listen(false));
         self.shared.push(Cmd::Working(Some(String::new())));
         self.shared.push(Cmd::Expr("thinking".into()));
         self.inbox.1.notify_all();
+    }
+
+    /// End the chat from this thread: nobody spoke, or the model was told to stop listening.
+    fn end(&self, turn: u32) {
+        self.if_live(turn, |b| {
+            *b = Inbox { turn: turn.wrapping_add(1), ..Default::default() };
+            self.speaker.stop();
+            self.settle();
+        });
     }
 
     /// Clear the assistant's overlays and go back to the configured expression.
@@ -253,18 +344,44 @@ impl Voice {
     /// One question and its answer. False if a button cut it short.
     fn exchange(&self, turn: u32, api: &mut Session, key: &str, m: &Models, history: &mut Vec<Value>, place: Option<&Place>) -> Result<bool> {
         let or = |id: &str, default: &str| if id.is_empty() { default } else { id }.to_string();
-        let Some(question) = self.listen(turn, api, &or(&m.stt, openrouter::DEFAULT_STT))? else {
+        // the last words were half a thought: these are joined to them
+        let pending = std::mem::take(&mut self.lock().unfinished) && history.last().is_some_and(|h| h["role"] == "user");
+        let Some(question) = self.listen(turn, api, &or(&m.stt, openrouter::DEFAULT_STT), pending)? else {
             return Ok(false);
         };
-        if !question.chars().any(char::is_alphanumeric) {
+        let hands_free = self.lock().hands_free;
+        let empty = !question.chars().any(char::is_alphanumeric);
+        if empty && !pending {
+            if hands_free {
+                // the wake word and then nothing
+                self.end(turn);
+                return Ok(false);
+            }
             if history.is_empty() {
                 bail!("I didn't hear anything");
             }
             return Ok(true);
         }
+        if cfg!(feature = "capture") {
+            log::info!("voice: heard {question:?}");
+        }
+        // the tail of the wake word can end up as the whole "question"; keep listening for the real one
+        let name = |w: &str| matches!(w.to_ascii_lowercase().as_str(), "lens" | "lense" | "lenz" | "lends");
+        if !empty && hands_free && question.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(name) {
+            self.lock().unfinished = pending;
+            return Ok(true);
+        }
         let asked = Instant::now();
-        history.push(json!({ "role": "user", "content": question }));
-        let reply = match self.answer(turn, api, &or(&m.chat, openrouter::DEFAULT_CHAT), history, place) {
+        match history.last_mut().filter(|_| pending) {
+            // nothing more came (`empty`): answer what there is
+            Some(_) if empty => {}
+            Some(last) => last["content"] = format!("{} {question}", last["content"].as_str().unwrap_or_default()).into(),
+            None => history.push(json!({ "role": "user", "content": question })),
+        }
+        // the rest of a thought can be waited for hands-free, where a pause ends the turn, and only if
+        // there was something new to wait on
+        let more = hands_free && !empty;
+        let (reply, then) = match self.answer(turn, api, &or(&m.chat, openrouter::DEFAULT_CHAT), history, place, more) {
             Ok(Some(r)) => r,
             Ok(None) => return Ok(false),
             Err(e) => {
@@ -273,6 +390,15 @@ impl Voice {
             }
         };
         info!("voice: reply after {} ms", asked.elapsed().as_millis());
+        if then == Then::More {
+            return Ok(self.if_live(turn, |b| b.unfinished = true));
+        }
+        let stop = then == Then::Stop;
+        if reply.is_empty() {
+            // told to stop listening, with nothing to say
+            self.end(turn);
+            return Ok(false);
+        }
         history.push(json!({ "role": "assistant", "content": reply }));
         history.drain(..history.len().saturating_sub(HISTORY));
 
@@ -306,12 +432,20 @@ impl Voice {
         self.speaker.finish();
         self.speaker.wait();
         spoken?;
+        if stop {
+            self.end(turn);
+        }
         Ok(self.if_live(turn, |_| {}))
     }
 
-    /// Run the model and its tools until it has a reply to speak. `None` if a button cut it short.
-    fn answer(&self, turn: u32, api: &mut Session, model: &str, history: &[Value], place: Option<&Place>) -> Result<Option<String>> {
-        let tools = agent::tools(place);
+    /// Run the model and its tools until it has a reply to speak, and whether it wants the chat to end
+    /// after that (then the reply may be empty). `None` if a button cut it short.
+    fn answer(&self, turn: u32, api: &mut Session, model: &str, history: &[Value], place: Option<&Place>, more: bool) -> Result<Option<(String, Then)>> {
+        let mut tools = agent::tools(place);
+        if let Some(list) = tools.as_array_mut().filter(|_| !more) {
+            list.retain(|t| t["name"] != "keep_listening");
+        }
+        let mut stop = false;
         let mut input = history.to_vec();
         for _ in 0..ROUNDS {
             let (memories, planner, zone) = {
@@ -332,14 +466,22 @@ impl Voice {
                 let last = items.iter().rfind(|i| i["type"] == "message");
                 let parts = last.and_then(|m| m["content"].as_array()).into_iter().flatten();
                 let text = speakable(&parts.filter_map(|p| p["text"].as_str()).collect::<String>());
-                if text.is_empty() {
+                if text.is_empty() && !stop {
                     bail!("The model sent no reply");
                 }
-                return Ok(Some(text));
+                return Ok(Some((text, if stop { Then::Stop } else { Then::Listen })));
+            }
+            if more && calls.iter().any(|c| c["name"] == "keep_listening") {
+                return Ok(Some((String::new(), Then::More)));
             }
             input.extend(items);
             for c in calls {
-                let output = self.call(&c);
+                let output = if c["name"] == "stop_listening" {
+                    stop = true;
+                    "You will stop listening after this reply.".to_string()
+                } else {
+                    self.call(&c)
+                };
                 input.push(json!({ "type": "function_call_output", "call_id": c["call_id"], "output": output }));
             }
         }
@@ -386,18 +528,38 @@ impl Voice {
     }
 
     /// Transcribe until the question is complete. `None` if a button cut it short.
-    fn listen(&self, turn: u32, api: &mut Session, model: &str) -> Result<Option<String>> {
+    fn listen(&self, turn: u32, api: &mut Session, model: &str, pending: bool) -> Result<Option<String>> {
         let mut seg: Vec<u8> = Vec::with_capacity(CUT_MAX);
-        let mut talk = Talk::default();
+        // Hands-free, a pause ends the question and silence ends the chat, so room noise must not pass
+        // for speech: start from the room's own level, with a margin over its quietest moments.
+        let mut talk = if self.lock().hands_free { Talk::in_room(self.room.lock().unwrap().floor() + 4.0) } else { Talk::default() };
         let (mut done, mut part) = (String::new(), String::new());
         // positions in `seg`: heard by `talk`, covered by `part`, and where to transcribe next
         let (mut fed, mut seen, mut want) = (0, 0, STEP);
+        let began = Instant::now();
         loop {
             let Some(ended) = self.take(turn, &mut seg, fed + SEC / 10) else {
                 return Ok(None);
             };
             talk.feed(&seg[fed..]);
             fed = seg.len();
+            if !ended && self.lock().hands_free {
+                if pending && !talk.heard() && began.elapsed() >= REST_OF_IT {
+                    // the thought was finished after all: answer it
+                    return Ok(self.if_live(turn, |b| self.think(b)).then(String::new));
+                }
+                if !talk.heard() && began.elapsed() >= WAIT {
+                    self.end(turn);
+                    return Ok(None);
+                }
+                if talk.heard() && talk.quiet_secs() >= PAUSE {
+                    self.if_live(turn, |b| {
+                        if !b.ended {
+                            self.think(b)
+                        }
+                    });
+                }
+            }
             if !talk.heard() {
                 if ended {
                     return Ok(Some(String::new()));

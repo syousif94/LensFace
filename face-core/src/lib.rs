@@ -7,11 +7,13 @@
 
 extern crate alloc;
 
+pub mod aec;
 pub mod anim;
 pub mod audio;
 pub mod clock;
 pub mod config;
 pub mod face;
+pub mod fft;
 pub mod gaze;
 pub mod gesture;
 pub mod lists;
@@ -23,6 +25,7 @@ pub mod raster;
 pub mod scroll;
 pub mod text;
 pub mod ui;
+pub mod wake;
 pub mod wifi_ui;
 
 pub use anim::{Expr, Viseme};

@@ -31,15 +31,31 @@ pub struct Talk {
     recent: u32,
     heard: bool,
     quiet: u32,
+    /// The last second of steps, and how many there have been.
+    levels: [f32; 10],
+    steps: usize,
+    /// The loudest step so far.
+    loudest: f32,
 }
 
 impl Default for Talk {
     fn default() -> Self {
-        Self { hp: (0.0, 0.0), sum: 0.0, n: 0, floor: -57.0, recent: 0, heard: false, quiet: 0 }
+        Self { hp: (0.0, 0.0), sum: 0.0, n: 0, floor: -57.0, recent: 0, heard: false, quiet: 0, levels: [0.0; 10], steps: 0, loudest: -120.0 }
     }
 }
 
 impl Talk {
+    /// As the default, but knowing how loud the room is (dBFS, see [`Talk::floor`]) instead of
+    /// finding out over the first half minute, during which a noisy room counts as speech.
+    pub fn in_room(floor: f32) -> Self {
+        Self { floor: floor.clamp(-75.0, -39.0), ..Default::default() }
+    }
+
+    /// The level of the room without speech, as far as it has been heard.
+    pub fn floor(&self) -> f32 {
+        self.floor
+    }
+
     pub fn feed(&mut self, pcm: &[u8]) {
         for s in samples(pcm) {
             // 200 Hz high-pass: most of the room noise is rumble below the voice
@@ -56,8 +72,21 @@ impl Talk {
     }
 
     fn step(&mut self, db: f32) {
+        let above = |floor: f32| (floor + 9.0).clamp(-48.0, -30.0);
+        self.levels[self.steps % 10] = db;
+        self.steps += 1;
+        self.loudest = self.loudest.max(db);
+        // A voice rises and falls with every syllable. A level that holds for a whole second is the
+        // room (a fan that came on, a hum that swelled), however much louder than before.
+        let (lo, hi) = self.levels.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &l| (lo.min(l), hi.max(l)));
+        if self.steps >= 10 && hi - lo < 4.0 && lo > self.floor + 2.0 {
+            self.floor = lo;
+            self.recent = 0;
+            // and what passed for speech on the way up was the room too, unless something was louder still
+            self.heard &= self.loudest > above(lo);
+        }
         self.floor = db.min(self.floor + 0.05).max(-75.0);
-        let loud = db > (self.floor + 9.0).clamp(-48.0, -30.0);
+        let loud = db > above(self.floor);
         self.recent = self.recent << 1 | loud as u32;
         // a click or knock is one or two steps; a word is longer
         self.heard |= (self.recent & 0b11111).count_ones() >= 3;
@@ -244,6 +273,20 @@ mod tests {
     #[test]
     fn adapts_to_a_noisy_room() {
         let t = talk(&[(-44.0, 300), (-22.0, 10), (-44.0, 15)]);
+        assert!(t.heard() && t.quiet_secs() > 1.2, "{}", t.quiet_secs());
+    }
+
+    #[test]
+    fn a_hum_that_swells_is_not_speech() {
+        // a fan coming on over a second and staying on, as recorded at a desk
+        let mut steps = vec![(-52.0, 30)];
+        steps.extend((0..10).map(|i| (-52.0 + 1.3 * i as f32, 1)));
+        steps.extend((0..80).map(|i| (-39.0 - (i % 3) as f32, 1)));
+        let t = talk(&steps);
+        assert!(!t.heard() && !t.talking());
+        // someone speaking over it is still heard, and their pause noticed
+        steps.extend([(-24.0, 3), (-39.0, 1), (-22.0, 4), (-33.0, 1), (-25.0, 3), (-39.0, 14)]);
+        let t = talk(&steps);
         assert!(t.heard() && t.quiet_secs() > 1.2, "{}", t.quiet_secs());
     }
 

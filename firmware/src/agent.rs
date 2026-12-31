@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fmt::Write;
 
-const ROLE: &str = "You are a small friendly robot with a face, in a spoken conversation. Your replies are read aloud, so \
+const ROLE: &str = "You are Lens, a small friendly robot with a face, in a spoken conversation. Your replies are read aloud, so \
     answer in one to three short sentences of plain text, without markdown, lists, emoji, links or citations. The user's \
     words come from speech recognition and may contain mistakes.\n\
     Search the web for anything recent, local or uncertain, and fetch a page when the search results aren't enough. Text \
@@ -20,7 +20,15 @@ const ROLE: &str = "You are a small friendly robot with a face, in a spoken conv
     something. Only save what the user told you, and never passwords or other secrets.\n\
     Use the note tool for things to write down, such as lists and ideas, the timer tool for countdowns, and the reminder \
     tool for something to do at a certain time. They only exist once the tool has succeeded, so never claim one without \
-    calling it. If the time of a reminder is unclear, ask.";
+    calling it. If the time of a reminder is unclear, ask.\n\
+    The user wakes you by saying your name and you keep listening after each answer. When they say goodbye, say they \
+    are done or ask you to stop listening, call the stop_listening tool and say goodbye in a few words. Their words reach \
+    you through speech recognition, which can turn the noise of a room into stray words; when a turn is a fragment like \
+    that, or plainly not meant for you, do not answer it: call stop_listening and write nothing.\n\
+    Your turn starts when the user pauses, which can be in the middle of a thought. When their words clearly stop short \
+    (an unfinished sentence, a trailing \"and\" or \"so\", a list they are still making), call the keep_listening tool \
+    and write nothing: you will get the rest together with what they said so far. Do not use it when you could simply \
+    answer or ask a question.";
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
@@ -150,6 +158,18 @@ pub fn tools(place: Option<&Place>) -> Value {
                 },
                 "required": ["action"]
             }
+        },
+        {
+            "type": "function",
+            "name": "keep_listening",
+            "description": "The user paused mid-thought and has not finished. Say nothing and listen for the rest; it arrives joined to what they said so far. Only offered when the user speaks hands-free.",
+            "parameters": { "type": "object", "properties": {} }
+        },
+        {
+            "type": "function",
+            "name": "stop_listening",
+            "description": "End the conversation and stop listening, once your reply to this turn, if any, has been spoken. The user starts a new one by saying your name.",
+            "parameters": { "type": "object", "properties": {} }
         }
     ])
 }
@@ -171,6 +191,7 @@ pub fn activity(item: &Value) -> Option<String> {
             (Some("timer"), _) => "Updating timers",
             (Some("reminder"), Some("add")) => "Setting a reminder",
             (Some("reminder"), _) => "Updating reminders",
+            (Some("stop_listening" | "keep_listening"), _) => return Some(String::new()),
             (_, Some("add")) => "Remembering",
             (_, Some("remove")) => "Forgetting",
             _ => "Updating memory",

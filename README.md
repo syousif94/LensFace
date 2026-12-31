@@ -14,9 +14,11 @@ AMOLED over QSPI, BMI270 IMU), with a phone-friendly setup page served by the de
 | `face-core/` | `no_std` + `alloc` renderer and animation: lens mapping, anti-aliased polygon rasteriser, eyes/iris/cut-outs, lids, dog-style expressions, viseme mouth, listening waveforms + glow, iOS-style loading/alert overlays. Config JSON is identical to the web page's. |
 | `face-sim/` | Desktop simulator: renders scenes to PNG and prints the per-frame cost. |
 | `firmware/` | ESP-IDF (std) firmware: board power-up, CO5300 driver, BMI270, Wi-Fi hotspot + captive portal, HTTP API, NVS storage, OpenRouter, updates from GitHub releases. |
+| `wake/` | Trains the "lens" wake word on a Mac from synthetic speech and simulated rooms. See [`wake/README.md`](wake/README.md). |
+| `tune/` | Tunes the wake word's last two layers to one voice. The setup page runs it as WebAssembly (`scripts/build-tune.sh` builds it). |
 | `flasher/` | LensFlash, a Mac app that writes released firmware to a face over USB with nothing else installed. |
 | `flasher-rs/` | The same flasher for Windows and Linux, in Rust with GPUI. See [`flasher-rs/README.md`](flasher-rs/README.md). |
-| `firmware/web/index.html` | The setup page (embedded in the firmware). Live preview + every face setting, Wi-Fi, OpenRouter key and model pickers. |
+| `firmware/web/` | The setup page, embedded in the firmware: the live preview, background colour, Wi-Fi, OpenRouter and the wake word, with every other face setting under *More settings*. Also the wake word tuner and the data it trains against. |
 
 ## Flash with the Mac app
 
@@ -55,7 +57,7 @@ app partitions, and a partition table can only be changed over USB. Its settings
 ## Updates
 
 The face never looks for updates by itself. Hold the left button for the menu, swipe to the second page
-and tap *Update* (the face has to be on Wi-Fi), or press *Check for updates* on the setup page. It then looks
+and tap *Update* (the face has to be on Wi-Fi), or press *Check for updates* under *More settings* on the setup page. It then looks
 at this repository's [releases](https://github.com/syousif94/LensFace/releases). When the highest
 `v<version>` release has a higher version than the running firmware, it downloads that release's
 `lensface-fw.bin` into the spare app partition, checks it and restarts into it; settings are kept. The line
@@ -75,6 +77,9 @@ The repository in `firmware/src/ota.rs` (`REPO`) is where faces look, so change 
 3. **Wi-Fi**: Scan, pick your network, enter the password, *Save & connect*. The face shows the new address (e.g. `http://192.168.1.42`). Open that from any device on your network.
 4. **OpenRouter**: paste your key and press *Save & check key* (it's validated with `GET /api/v1/key`). Then *Load models*: the face fetches the chat (`output_modalities=text`), speech-to-text (`transcription`) and text-to-speech (`speech`) lists, and you pick one of each, plus a voice, and press *Save models*. Anything left unset uses a default, so a key is enough to start talking.
 
+A saved network is joined on the channel it was last seen on, and rejoined as soon as the link drops (then
+after 3, 5, 10, 15 and every 30 seconds). After a minute offline the hotspot comes back.
+
 Everything else on the page (lens, eyes, iris, cut-out, expressions, overlays, listening, colours)
 updates the face live and is saved in flash. *Download config* / *Load config* move settings between faces.
 
@@ -82,10 +87,10 @@ updates the face live and is saved in flash. *Download config* / *Load config* m
 
 | Where | Right button | Left button |
 |---|---|---|
-| Face | press: start a chat | press: sleep the screen · hold: menu |
+| Face | press: start a chat | press: sleep · hold: menu |
 | Chat: listening | press: send the question | press: end the chat |
 | Chat: thinking / speaking | press: interrupt and listen | press: end the chat |
-| Screen asleep | press: wake | press: wake |
+| Asleep | press: wake | press: wake |
 | Menu / Wi-Fi | press: join (password entry) | press: back |
 | Timers / notes | | press: back |
 | Timer or reminder ringing | press: silence it | press: silence it |
@@ -98,6 +103,22 @@ Hold a finger on the face to see your notes and reminders, one to a page; swipe 
 While a timer runs, an orange pill under the clock counts down the one that ends first; tap it for the
 list of timers, which scrolls. The cross on a card removes it. The setup page lists the notes and reminders
 too, and `GET /api/notes` gives them as JSON.
+
+### Sleep
+
+A press of the left button puts the face to sleep to save the battery, while it stays on Wi-Fi: the setup
+page still answers, and timers and reminders still ring. The screen, microphone, speaker codec, motion sensor
+and touch are switched off, the setup hotspot goes away, the radio wakes only for every third beacon of the
+router, and the chip dozes in between. Either button wakes it in about a quarter of a second, with Wi-Fi
+already up. `POST /api/action` with `{"sleep":true}` or `{"sleep":false}` does the same.
+
+The board can't measure its own current, so `/api/state` reports the share of the sleep the chip spent
+dozing instead (`device.power`); on a quiet network it is over 90%. A lost network is looked for once a
+minute while asleep. The chip doesn't doze while a computer is on the other end of the USB cable, because
+dozing stops its USB port; on a charger or the battery it does.
+
+Awake, the hotspot stays on by default (*Keep setup hotspot on* on the setup page), which keeps the radio on all
+the time. Switching it off saves power while the face is awake too.
 
 The green power LED is off, and blinks slowly when the battery is below 10%.
 
@@ -112,6 +133,48 @@ the face. Press it again to send them: a spinner replaces them, with the current
 change below it, then the face speaks the answer while its mouth follows the audio. After that it listens
 for the next question, which again lasts until the right button is pressed. The left button ends the chat.
 Audio is not stored on the device.
+
+### "Lens"
+
+Say **"lens"** and the face gives a short buzz and starts listening, as if the right button had been
+pressed, but hands-free: the question is sent when you stop talking for a little over a second, and after
+the answer it listens again. If you paused in the middle of a thought, the model can choose to say nothing
+and keep listening (its `keep_listening` tool); what you say next, including anything said while it was
+deciding, is joined to what you said before. If nothing more comes within 5 seconds it answers what it has. The
+chat ends when nobody says anything for 8 seconds, when you ask it to stop listening (the model has a
+`stop_listening` tool for "that's all", "thanks, bye" and the like), or with the left button. Say "lens"
+while it is thinking or speaking and it stops at once, buzzes and listens to you instead. The buzz is
+next to the microphone, so the first quarter of a second after it is not heard. Chats started with the
+button work as before, and the buttons work in a hands-free chat too.
+
+* **Where it runs**: on the device. A small network (about 50,000 weights) scores the microphone 16 times a
+  second; nothing leaves the device until the word is heard and a chat starts. *Listen for "lens"* on the
+  setup page switches it off.
+* **Hearing you over itself**: the microphone sits next to the speaker and hears the face about as loudly as
+  the face is played. An echo canceller (an adaptive filter in the frequency domain, after Speex's) takes
+  the face's own voice out of the microphone, so "lens" gets through and the transcript isn't the face
+  talking to itself. The speaker and microphone run from one thread, a block out for every block in, which
+  keeps the delay between them fixed; the canceller finds that delay (a fifth to a quarter of a second) by itself.
+* **Teaching it your voice**: the setup page can tune the network to you. Record yourself saying "lens"
+  thirty times or so through the face's own microphone, then some ordinary talk, and press *Train*. The
+  browser trains the network's last two layers on those recordings (a few seconds, with the face's own
+  code compiled to WebAssembly), together with samples of other voices and of the sounds the network
+  finds hardest to reject, so that it doesn't forget everyone else or start waking at anything you say.
+  It tests the result on recordings it held back and shows the figures before and after; *Save to face*
+  keeps the tuned layers in flash, and *Reset to original* drops them. Tried on synthetic
+  voices that the shipped network caught 2 to 5 times in 24, tuning on about 25 recordings raised that
+  to 9 to 18, with no new false wakes and other voices nearly as before. A firmware update with a new
+  network drops the tuning. The *Sensitivity* slider moves the score needed to wake, either way.
+* **Asleep**: the microphone is off while the face sleeps, so "lens" doesn't wake it; a button does.
+* **How good it is**: the network has only ever heard synthetic voices in simulated rooms (see
+  [`wake/README.md`](wake/README.md)). On voices and rooms it wasn't trained on, it catches about 4 in 5
+  "lens" when the face is quiet and about half while the face is talking (fewer the louder the face is
+  compared with you, so say it firmly or turn the volume down), with about 4 false starts per hour of
+  non-stop talk nearby. A voice from a different speech synthesiser does much worse, so real voices will
+  vary. A false start ends by itself: the chat closes after 8 seconds without speech.
+* **A noisy room**: what counts as speech is judged against the room's own level, and a level that holds
+  steady for a second (a fan, a hum) is taken for the room, not a voice. Sounds that come and go, a television
+  above all, can still pass for a question.
 
 * **Transcript**: `/audio/transcriptions` takes whole clips, so the last few seconds are sent again about
   every second of speech, and closed off at a pause every 8 seconds or so. That bills more audio than
@@ -131,17 +194,18 @@ Audio is not stored on the device.
 * **Speech**: streamed as raw PCM and resampled to the codec's 16 kHz. Raw PCM doesn't state its rate, so
   24 kHz is assumed (44.1 kHz for HeyGen). If a model sounds too fast or slow, see `pcm_rate` in
   `openrouter.rs`.
-* **Privacy**: during a chat, what the microphone hears once someone speaks goes to OpenRouter and the
-  provider of the model, until the chat is ended. The city, memories, notes, timers and reminders go to the
+* **Privacy**: the wake word is recognised on the device and nothing is sent while it waits for it. During
+  a chat, what the microphone hears once someone speaks goes to OpenRouter and the provider of the model,
+  until the chat is ended. A false wake starts a chat like a real one. *Teach it your voice* records up to 20 seconds from the microphone for the setup page, which anyone on the same network can open; the face buzzes and shows *Recording* for as long as it does. The city, memories, notes, timers and reminders go to the
   chat model.
 
 ## HTTP API
 
 | Method | Path | Body / query |
 |---|---|---|
-| GET | `/api/state` | → `{config, device:{net, has_key, key_hint, models, version, update:{phase, latest, percent, error}, free_heap}}` |
+| GET | `/api/state` | → `{config, device:{net, has_key, key_hint, models, version, update:{phase, latest, percent, error}, free_heap, power:{asleep, now, last_sleep}}}` |
 | POST | `/api/config` | face config object, merged into the saved one |
-| POST | `/api/action` | any of `{"expr":"happy"}`, `{"overlay":"loading"}`, `{"listen":true}`, `{"speak":"hi"}`, `{"stop":true}`, `{"loading":"text"}`, `{"alert":{"title","body","secs"}}` |
+| POST | `/api/action` | any of `{"sleep":true}`, `{"expr":"happy"}`, `{"overlay":"loading"}`, `{"listen":true}`, `{"speak":"hi"}`, `{"stop":true}`, `{"loading":"text"}`, `{"alert":{"title","body","secs"}}` |
 | GET | `/api/scan` | → `[{ssid, rssi, secure}]` |
 | POST | `/api/wifi` · `/api/wifi/forget` | `{ssid, pass}` |
 | POST | `/api/openrouter/key` | `{key}` (empty removes it) |
@@ -179,6 +243,12 @@ From M5Stack's docs and the StopWatch factory firmware (`m5stack/M5StopWatch-Use
 cargo test -p face-core                 # rasteriser, visemes, config parsing, incremental == full redraw
 cargo run -p face-sim --release -- out  # PNGs of every expression/overlay/listening state
 ```
+
+The echo canceller and the wake word are in `face-core` (`aec.rs`, `wake.rs`) with tests of their own, and
+`face-sim --bin voice` runs recordings through them. A firmware built with `--features capture` adds
+`GET /api/debug/record?secs=N` (what the microphone heard, what was played and what was left, interleaved
+16-bit samples) `POST /api/debug/play` (16 kHz mono samples to play) and `POST /api/debug/hear` (samples added to the
+microphone, as if someone had spoken) for measuring on the device; release builds leave them out.
 
 ## Status
 

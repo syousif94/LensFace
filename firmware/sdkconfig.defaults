@@ -49,3 +49,18 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 
 # --- Updates over Wi-Fi: firmware that doesn't get as far as confirming itself is rolled back.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# --- Sleep (src/power.rs): while the screen sleeps the chip dozes between Wi-Fi beacons and stays joined.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_ESP_PHY_MAC_BB_PD=y
+# Dozing stops the chip's USB port, and it doesn't come back until a restart. So no dozing while a
+# computer is on the other end of the cable; a charger doesn't count.
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+# Powering the CPU down as well needs a block of internal RAM that isn't free once everything runs.
+CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP=n
+# Counts the time spent dozing, for /api/state; the board can't measure its own current.
+CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
+
+# --- Joining Wi-Fi: lwIP otherwise probes the offered address for about a second before using it.
+CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y

@@ -1,0 +1,12 @@
+[package]
+name = "lens-tune"
+version = "0.1.0"
+edition = "2021"
+description = "Tunes the wake word's last two layers to one person's voice. Runs in the setup page as WebAssembly, and natively for tests."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+face-core = { path = "../face-core" }
