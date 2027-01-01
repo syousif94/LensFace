@@ -36,6 +36,10 @@
 //! | GET    | `/api/script`               | `?name=` → `{name, description, code}` |
 //! | POST   | `/api/script`               | `{name, description, code}`; 400 with the mistake if it doesn't compile |
 //! | POST   | `/api/script/run`, `/stop`, `/remove` | `{name}`                    |
+//! | GET    | `/api/screen`               | the screen now, packed (`Frame::packed`); 409 while asleep |
+//! | POST   | `/api/ask`                  | `{text}`: a typed question; 409 while busy |
+//! | GET    | `/api/log`                  | the last log lines, as text           |
+//! | POST   | `/api/firmware`             | an app image: installed, then a restart |
 
 use crate::library;
 use crate::net::{self, AP_IP};
@@ -48,6 +52,7 @@ use esp_idf_svc::http::Method;
 use esp_idf_svc::io::Write;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 static INDEX_HTML: &str = include_str!("../web/index.html");
@@ -113,6 +118,7 @@ struct Named {
     description: String,
     instructions: String,
     code: String,
+    text: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -682,6 +688,56 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             Err(e) => return fail(req, 400, e),
         };
         told(req, library::remove_script(&b.name))
+    });
+
+    // what is on the screen now, for LensFlash's preview
+    for_mac!("/api/screen", Method::Get, |s, req| {
+        if s.asleep.load(Ordering::Acquire) {
+            return fail(req, 409, "asleep");
+        }
+        let Some(picture) = s.shot.take(std::time::Duration::from_millis(1500)) else {
+            return fail(req, 503, "The screen is busy");
+        };
+        let mut resp = req.into_response(200, None, &[("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")])?;
+        for part in picture.chunks(8192) {
+            resp.write_all(part)?;
+        }
+        Ok(())
+    });
+    for_mac!("/api/ask", Method::Post, |s, req| {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        let text = b.text.trim();
+        if text.is_empty() || text.len() > 4000 {
+            return fail(req, 400, "The question must be 1 to 4000 characters");
+        }
+        if s.busy.load(Ordering::Acquire) || s.script.active() || s.updating.load(Ordering::Acquire) {
+            return fail(req, 409, "busy");
+        }
+        *s.ask.lock().unwrap() = Some(text.to_string());
+        ok(req)
+    });
+    // firmware sent by the paired Mac: written to the other app slot, then a restart into it
+    for_mac!("/api/firmware", Method::Post, |s, req| {
+        let size: usize = req.header("Content-Length").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        match crate::ota::receive(&s, size, |buf| Ok(req.read(buf)?)) {
+            Ok(()) => {
+                ok(req)?;
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    unsafe { esp_idf_svc::sys::esp_restart() };
+                });
+                Ok(())
+            }
+            Err(e) => fail(req, 400, e),
+        }
+    });
+    for_mac!("/api/log", Method::Get, |_s, req| {
+        let mut resp = req.into_response(200, None, &[("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", "no-store")])?;
+        resp.write_all(&crate::logs::recent())?;
+        Ok(())
     });
 
     // Captive-portal probes from Android, iOS/macOS, Windows, Firefox — then everything else.

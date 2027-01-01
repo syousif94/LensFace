@@ -83,6 +83,9 @@ struct Inbox {
     suspect: Option<Instant>,
     /// It had words in it: the answer is dropped and the question goes on.
     resumed: bool,
+    /// A question typed in LensFlash, to answer in place of listening; the chat ends with its answer.
+    typed: Option<String>,
+    once: bool,
 }
 
 /// What follows the model's turn: listening for the next question, the end of the chat, or listening
@@ -145,6 +148,18 @@ impl Voice {
         b.fresh = true;
         b.hands_free = false;
         self.hear(&mut b);
+    }
+
+    /// Start a new chat with a question that was typed, and end it with the answer.
+    pub fn ask(&self, question: String) {
+        let mut b = self.lock();
+        b.turn = b.turn.wrapping_add(1);
+        b.busy = true;
+        b.fresh = true;
+        b.hands_free = false;
+        b.typed = Some(question);
+        b.once = true;
+        self.think(&mut b);
     }
 
     /// Start a new chat because the wake word was said.
@@ -512,9 +527,7 @@ impl Voice {
             }
             return Ok(true);
         }
-        if cfg!(feature = "capture") {
-            log::info!("voice: heard {question:?}");
-        }
+        info!("voice: heard {} characters", question.len());
         // the tail of the wake word can end up as the whole "question"; keep listening for the real one
         let name = |w: &str| matches!(w.to_ascii_lowercase().as_str(), "lens" | "lense" | "lenz" | "lends");
         if !empty && hands_free && question.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(name) {
@@ -602,7 +615,7 @@ impl Voice {
             return Ok(true);
         }
         spoken?;
-        if stop {
+        if stop || self.lock().once {
             self.end(turn);
         }
         Ok(self.if_live(turn, |_| {}))
@@ -768,6 +781,9 @@ impl Voice {
 
     /// Transcribe until the question is complete. `None` if a button cut it short.
     fn listen(&self, turn: u32, api: &mut Session, model: &str, pending: bool) -> Result<Option<String>> {
+        if let Some(typed) = self.lock().typed.take() {
+            return Ok(Some(typed));
+        }
         let mut seg: Vec<u8> = Vec::with_capacity(CUT_MAX);
         // Hands-free, a pause ends the question and silence ends the chat, so room noise must not pass
         // for speech: start from the room's own level, with a margin over its quietest moments.

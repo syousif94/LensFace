@@ -312,8 +312,8 @@ impl Session {
             "instructions": instructions,
             "input": input,
             "max_tool_calls": 8,
-            // room for a script or a skill in one reply
-            "max_output_tokens": 8000,
+            // room for a script or a skill in one reply, and the thinking that goes before it
+            "max_output_tokens": 32000,
             "reasoning": { "effort": "low" },
             "stream": true,
         });
@@ -323,7 +323,9 @@ impl Session {
         let conn = self.post("/responses", "application/json", &[&serde_json::to_vec(&body)?])?;
         // a read only returns once its buffer is full or this runs out
         set_timeout(conn, Duration::from_millis(150));
-        let (mut items, mut line, mut buf) = (Vec::new(), Vec::new(), [0u8; 2048]);
+        let (mut items, mut line, mut buf) = (Vec::<Value>::new(), Vec::new(), [0u8; 2048]);
+        // why the model stopped before its reply was whole
+        let mut cut: Option<String> = None;
         let mut heard = Instant::now();
         loop {
             let n = match conn.read(&mut buf) {
@@ -355,6 +357,12 @@ impl Session {
                             items.push(v["item"].take());
                         }
                     }
+                    "response.incomplete" | "response.completed" => {
+                        let v: Value = serde_json::from_slice(data)?;
+                        let r = &v["response"];
+                        log::info!("model: {} ({}), {} output tokens, {} of them thinking", r["status"].as_str().unwrap_or("?"), r["incomplete_details"]["reason"].as_str().unwrap_or("whole"), r["usage"]["output_tokens"], r["usage"]["output_tokens_details"]["reasoning_tokens"]);
+                        cut = kind.ends_with("incomplete").then(|| r["incomplete_details"]["reason"].as_str().unwrap_or("unknown").to_string());
+                    }
                     "response.failed" | "error" => {
                         let v: Value = serde_json::from_slice(data)?;
                         let msg = [&v["response"]["error"]["message"], &v["error"]["message"], &v["message"]];
@@ -371,6 +379,13 @@ impl Session {
             }
         }
         set_timeout(conn, TIMEOUT);
+        let kinds: Vec<&str> = items.iter().filter_map(|i| i["type"].as_str()).collect();
+        log::info!("model: sent {kinds:?}");
+        // a reply that stopped short has no use: half a script, or thinking with nothing after it
+        let whole = items.iter().any(|i| i["type"] == "function_call" || i["type"] == "message");
+        if let Some(why) = cut.filter(|_| !whole || kinds.last() == Some(&"reasoning")) {
+            bail!(if why.contains("token") { "The answer was too long for the model to finish".to_string() } else { format!("The model stopped early ({why})") });
+        }
         if items.is_empty() {
             bail!("The model sent no reply");
         }

@@ -19,6 +19,8 @@ pub struct ImuReader {
     dev: Dev,
     pub gaze: Gaze,
     last: Imu,
+    /// Acceleration in g and turning in degrees a second, as last read, for scripts.
+    pub raw: ([f32; 3], [f32; 3]),
 }
 
 /// Sensor axes to screen right / up / out, as mounted on the StopWatch (from the factory firmware's
@@ -45,7 +47,7 @@ impl ImuReader {
             .map_err(|e| anyhow!("{e:?}"))?;
         dev.set_pwr_ctrl(PwrCtrl { aux_en: false, gyr_en: true, acc_en: true, temp_en: false })
             .map_err(|e| anyhow!("{e:?}"))?;
-        Ok(Self { dev, gaze: Gaze::new(), last: Imu::default() })
+        Ok(Self { dev, gaze: Gaze::new(), last: Imu::default(), raw: ([0.0, 0.0, 1.0], [0.0; 3]) })
     }
 
     /// Suspend the sensor (a few microamps) or bring it back.
@@ -66,7 +68,8 @@ impl ImuReader {
     /// `level`: the face is drawn counter-rotated to stay upright.
     pub fn read(&mut self, dt: f32, level: bool) -> Imu {
         if let Ok(d) = self.dev.get_data() {
-            self.last = self.gaze.update(dt, to_screen(d.acc, ACC_LSB_PER_G), to_screen(d.gyr, GYR_LSB_PER_DPS), level);
+            self.raw = (to_screen(d.acc, ACC_LSB_PER_G), to_screen(d.gyr, GYR_LSB_PER_DPS));
+            self.last = self.gaze.update(dt, self.raw.0, self.raw.1, level);
         }
         self.last
     }

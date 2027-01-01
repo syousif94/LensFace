@@ -84,6 +84,8 @@ final class ManagerModel: ObservableObject {
     private(set) lazy var chats = ChatsModel(manager: self)
     private(set) lazy var skills = SkillsModel(manager: self)
     private(set) lazy var scripts = ScriptsModel(manager: self)
+    private(set) lazy var screen = FaceScreenModel(manager: self)
+    private(set) lazy var wifiInstall = WiFiInstallModel(manager: self)
 
     private let defaults = AppSettings.defaults
     private let service = MacService()
@@ -112,6 +114,34 @@ final class ManagerModel: ObservableObject {
 
     /// The watch whose saved chats are shown: the paired one, or the one paired last.
     var archiveWatchID: String? { paired?.id ?? defaults.string(forKey: AppSettings.lastWatchIDKey) }
+
+    /// How the paired watch is, as far as the app can tell.
+    enum WatchStatus {
+        case unpaired, connected, asleep, offline
+
+        var title: String {
+            switch self {
+            case .unpaired: "No watch paired"
+            case .connected: "Connected"
+            case .asleep: "Asleep"
+            case .offline: "Offline"
+            }
+        }
+    }
+
+    /// The screen says whether the watch sleeps while it is being read; otherwise the watch's
+    /// last account of itself does.
+    var status: WatchStatus {
+        guard paired != nil else { return .unpaired }
+        guard reachable else { return .offline }
+        let asleep = screen.isWatching ? screen.state == .asleep : watchState?.asleep == true
+        return asleep ? .asleep : .connected
+    }
+
+    /// The watch answered a call made outside `hello`, or failed to.
+    func heard(fromWatch answered: Bool) {
+        if reachable != answered { reachable = answered }
+    }
 
     /// One line on how things stand, for the menu bar.
     var summary: String {

@@ -181,7 +181,7 @@ fn main() {
         use face_core::menu::{Menu, MenuInfo};
         let mut menu = Menu::new();
         menu.open(false, cfg.palette().bg);
-        menu.set_info(MenuInfo { battery: "80%".into(), power: "On battery, 4.02 V".into(), ip: "192.168.100.142".into(), update: "Version 0.2.2".into() });
+        menu.set_info(MenuInfo { battery: "80%".into(), power: "On battery, 4.02 V".into(), ip: "192.168.100.142".into(), update: "Version 0.2.2".into(), scripts: "2 saved".into(), history: "5 chats".into() });
         menu.render(&mut frame, &mut ras);
         save(&frame, &out.join("52_menu.png"));
         for (name, dx) in [("53_menu_swiping", -180.0), ("54_menu_page2", -286.0), ("55_menu_page3", -466.0), ("56_menu_page4", -466.0)] {

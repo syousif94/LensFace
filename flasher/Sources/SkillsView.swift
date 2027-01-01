@@ -14,18 +14,22 @@ struct SkillsView: View {
             VStack(spacing: 0) {
                 HSplitView {
                     List(model.skills, selection: $selection) { skill in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
                                 Text(skill.name)
                                 if skill.builtin {
-                                    Text("Built in").font(.caption2).foregroundStyle(.secondary)
+                                    Image(systemName: "lock.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .help("Built in")
+                                        .accessibilityLabel("Built in")
                                 }
                             }
                             Text(skill.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 3)
                     }
-                    .frame(minWidth: 180, idealWidth: 220, maxWidth: 320)
+                    .frame(minWidth: 180, idealWidth: 220, maxWidth: 260)
 
                     Group {
                         if model.draft != nil {
@@ -35,17 +39,32 @@ struct SkillsView: View {
                                                    description: Text("A skill is a set of instructions the watch's agent follows when a request calls for it. You can also ask the watch to make one."))
                         }
                     }
-                    .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                 }
                 StatusLine(text: model.status)
             }
             .toolbar {
                 ToolbarItemGroup {
-                    Button("New", systemImage: "plus") {
+                    Button("New Skill", systemImage: "plus") {
                         selection = nil
                         model.startNew()
                     }
+                    .help("New skill")
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
+                        .help("Read the skills from the watch")
+                }
+                ToolbarItemGroup {
+                    Button("Save", systemImage: "square.and.arrow.down") { Task { await model.save() } }
+                        .keyboardShortcut("s")
+                        .disabled(!model.canSave)
+                        .help("Save the skill on the watch")
+                        .labelStyle(.titleAndIcon)
+                    Button("Delete", systemImage: "trash") {
+                        if model.editing == nil { model.draft = nil } else { confirmingDelete = true }
+                    }
+                    .disabled(model.draft == nil || model.draft?.builtin == true)
+                    .help("Delete the skill")
+                    .labelStyle(.titleAndIcon)
                 }
             }
             .task { await model.refresh() }
@@ -64,34 +83,22 @@ struct SkillsView: View {
     private var editor: some View {
         let draft = Binding(get: { model.draft ?? Skill(name: "", description: "", instructions: "") }, set: { model.draft = $0 })
         let builtin = draft.wrappedValue.builtin
-        return VStack(alignment: .leading, spacing: 10) {
-            TextField("Name", text: draft.name, prompt: Text("lowercase-letters-and-dashes"))
-            TextField("Description", text: draft.description, prompt: Text("When the agent should use this skill"))
-            Text("Instructions").font(.caption).foregroundStyle(.secondary)
-            TextEditor(text: draft.instructions)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(.background, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
-            HStack {
+        let badName = !draft.wrappedValue.name.isEmpty && !Skill.isValid(name: draft.wrappedValue.name)
+        return VStack(spacing: 0) {
+            EditorFields(name: draft.name, description: draft.description,
+                         namePrompt: "lowercase-letters-and-dashes", descriptionPrompt: "When the agent should use this skill", disabled: builtin) {
                 if builtin {
-                    Text("Built-in skills cannot be changed.").font(.caption).foregroundStyle(.secondary)
-                } else if !draft.wrappedValue.name.isEmpty, !Skill.isValid(name: draft.wrappedValue.name) {
-                    Text("A name is lowercase letters, digits and dashes, at most 24.").font(.caption).foregroundStyle(.red)
+                    Label("Built-in skills cannot be changed.", systemImage: "lock.fill")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else if badName {
+                    Label("A name is lowercase letters, digits and dashes, at most 24.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
                 }
-                Spacer()
-                Button("Delete", role: .destructive) {
-                    if model.editing == nil { model.draft = nil } else { confirmingDelete = true }
-                }
-                .disabled(builtin)
-                Button("Save") { Task { await model.save() } }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut("s")
-                    .disabled(!model.canSave)
             }
+            CodeEditor(text: draft.instructions)
+                .disabled(builtin)
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(14)
     }
 }

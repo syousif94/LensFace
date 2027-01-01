@@ -14,18 +14,22 @@ struct ScriptsView: View {
             VStack(spacing: 0) {
                 HSplitView {
                     List(model.list.scripts, selection: $selection) { script in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
                                 Text(script.name)
                                 if model.list.running == script.name {
-                                    Image(systemName: "play.fill").font(.caption2).foregroundStyle(.green)
+                                    Image(systemName: "play.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.green)
+                                        .help("Running")
+                                        .accessibilityLabel("Running")
                                 }
                             }
                             Text(script.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 3)
                     }
-                    .frame(minWidth: 180, idealWidth: 220, maxWidth: 320)
+                    .frame(minWidth: 180, idealWidth: 220, maxWidth: 260)
 
                     VStack(spacing: 0) {
                         if model.draft != nil {
@@ -35,19 +39,42 @@ struct ScriptsView: View {
                                                    description: Text("Scripts are small Rhai programs that run on the watch and can use its screen, buttons and sensors. You can also ask the watch to write one."))
                                 .frame(maxHeight: .infinity)
                         }
-                        Divider()
                         activity
                     }
-                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                 }
                 StatusLine(text: model.status)
             }
             .toolbar {
                 ToolbarItemGroup {
-                    Button("New", systemImage: "plus") {
+                    Button("New Script", systemImage: "plus") {
                         selection = nil
                         model.startNew()
                     }
+                    .help("New script")
+                }
+                ToolbarItemGroup {
+                    Button("Save", systemImage: "square.and.arrow.down") { Task { await model.save() } }
+                        .keyboardShortcut("s")
+                        .disabled(!model.canSave)
+                        .help("Save the script on the watch")
+                        .labelStyle(.titleAndIcon)
+                    Button("Run", systemImage: "play.fill") { Task { await model.run() } }
+                        .keyboardShortcut("r")
+                        .disabled(!model.canSave)
+                        .help("Save the script, then run it on the watch")
+                        .labelStyle(.titleAndIcon)
+                    Button("Stop", systemImage: "stop.fill") { Task { await model.stop() } }
+                        .keyboardShortcut(".")
+                        .disabled(model.list.running == nil)
+                        .help("Stop the running script")
+                        .labelStyle(.titleAndIcon)
+                    Button("Delete", systemImage: "trash") {
+                        if model.editing == nil { model.draft = nil } else { confirmingDelete = true }
+                    }
+                    .disabled(model.draft == nil)
+                    .help("Delete the script")
+                    .labelStyle(.titleAndIcon)
                 }
             }
             // Read every two seconds while the section shows, to follow the running script.
@@ -71,60 +98,45 @@ struct ScriptsView: View {
 
     private var editor: some View {
         let draft = Binding(get: { model.draft ?? Script(name: "", description: "", code: "") }, set: { model.draft = $0 })
-        return VStack(alignment: .leading, spacing: 10) {
-            TextField("Name", text: draft.name, prompt: Text("Name"))
-            TextField("Description", text: draft.description, prompt: Text("What the script does"))
-            TextEditor(text: draft.code)
-                .font(.system(.body, design: .monospaced))
-                .autocorrectionDisabled()
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(.background, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.compileError == nil ? AnyShapeStyle(.separator) : AnyShapeStyle(.red)))
+        return VStack(spacing: 0) {
+            EditorFields(name: draft.name, description: draft.description, namePrompt: "Name", descriptionPrompt: "What the script does") {}
+            CodeEditor(text: draft.code, failed: model.compileError != nil)
             if let error = model.compileError {
-                Text(error)
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-            }
-            HStack {
-                Button("Delete", role: .destructive) {
-                    if model.editing == nil { model.draft = nil } else { confirmingDelete = true }
+                Label {
+                    Text(error).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "xmark.octagon.fill")
                 }
-                Spacer()
-                Button("Save") { Task { await model.save() } }
-                    .keyboardShortcut("s")
-                    .disabled(!model.canSave)
-                Button("Save and Run") { Task { await model.run() } }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut("r")
-                    .disabled(!model.canSave)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.red.opacity(0.08))
             }
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(14)
     }
 
     /// The running script, the last error, and the lines the script printed.
     private var activity: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 6) {
                 if let running = model.list.running {
-                    Label("Running “\(running)”", systemImage: "play.fill").foregroundStyle(.green)
-                    Spacer()
-                    Button("Stop") { Task { await model.stop() } }
+                    Image(systemName: "play.fill").foregroundStyle(.green)
+                    Text("Running “\(running)”")
                 } else {
-                    Label("Nothing is running", systemImage: "stop.fill").foregroundStyle(.secondary)
-                    Spacer()
+                    Image(systemName: "stop.fill").foregroundStyle(.tertiary)
+                    Text("Nothing is running").foregroundStyle(.secondary)
                 }
+                Spacer()
             }
+            .font(.callout)
             if let error = model.list.error, !error.isEmpty {
-                Text(error).font(.callout.monospaced()).foregroundStyle(.red).textSelection(.enabled)
+                Text(error).font(.system(.callout, design: .monospaced)).foregroundStyle(.red).textSelection(.enabled)
             }
             if !model.list.log.isEmpty {
                 ScrollView {
                     Text(model.list.log.joined(separator: "\n"))
-                        .font(.caption.monospaced())
+                        .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -132,6 +144,9 @@ struct ScriptsView: View {
                 .defaultScrollAnchor(.bottom)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 }

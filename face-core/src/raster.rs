@@ -35,6 +35,30 @@ impl Frame {
         Self { w, h, px: vec![[0; 3]; w * h] }
     }
 
+    /// The picture for sending: `LFS1`, width and height (16 bits each, low byte first), then runs
+    /// of one colour, each a length (16 bits, low byte first) and its red, green and blue.
+    pub fn packed(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(32 * 1024);
+        out.extend_from_slice(b"LFS1");
+        out.extend_from_slice(&(self.w as u16).to_le_bytes());
+        out.extend_from_slice(&(self.h as u16).to_le_bytes());
+        let mut px = self.px.iter();
+        let Some(mut run) = px.next().copied() else { return out };
+        let mut n: u16 = 1;
+        for &p in px {
+            if p == run && n < u16::MAX {
+                n += 1;
+            } else {
+                out.extend_from_slice(&n.to_le_bytes());
+                out.extend_from_slice(&run);
+                (run, n) = (p, 1);
+            }
+        }
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&run);
+        out
+    }
+
     pub fn clear(&mut self, c: Rgb) {
         let v = [c.0, c.1, c.2];
         for p in self.px.iter_mut() {
@@ -428,5 +452,23 @@ mod tests {
             area += ax * by - bx * ay;
         }
         assert!((libm::fabsf(area) / 2.0 - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn packed_frame_unpacks_to_the_same_pixels() {
+        let mut f = Frame::new(5, 3);
+        f.px[2] = [255, 0, 0];
+        f.px[3] = [255, 0, 0];
+        f.px[14] = [1, 2, 3];
+        let p = f.packed();
+        assert_eq!(&p[..8], b"LFS1\x05\x00\x03\x00");
+        let mut px = Vec::new();
+        for run in p[8..].chunks_exact(5) {
+            let n = u16::from_le_bytes([run[0], run[1]]) as usize;
+            px.extend(std::iter::repeat([run[2], run[3], run[4]]).take(n));
+        }
+        assert_eq!((p.len() - 8) % 5, 0);
+        assert_eq!(px, f.px);
+        assert_eq!(p.len(), 8 + 4 * 5);
     }
 }

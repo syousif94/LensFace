@@ -16,9 +16,12 @@ struct FlasherApp: App {
                     NSApp.setActivationPolicy(.regular)
                     manager.start()
                     flasher.start()
+                    #if DEBUG
+                    DebugSnapshots.startIfAsked(manager: manager)
+                    #endif
                 }
         }
-        .defaultSize(width: 900, height: 620)
+        .defaultSize(width: 980, height: 660)
         .commands { CommandGroup(replacing: .newItem) {} }
 
         MenuBarExtra(isInserted: Binding(get: { keepInMenuBar }, set: { if $0 != keepInMenuBar { keepInMenuBar = $0 } })) {

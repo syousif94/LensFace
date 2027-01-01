@@ -53,6 +53,7 @@ struct State {
     held: (bool, bool),
     clicks: (u32, u32),
     tilt: [f32; 3],
+    motion: ([f32; 3], [f32; 3]),
     battery: Option<u8>,
     mic: f32,
     buzz_until: Option<Instant>,
@@ -71,6 +72,7 @@ pub struct Inputs {
     pub held: (bool, bool),
     pub click: Option<Button>,
     pub tilt: [f32; 3],
+    pub motion: ([f32; 3], [f32; 3]),
     pub battery: Option<u8>,
     pub mic: f32,
 }
@@ -160,7 +162,7 @@ impl Runtime {
             Some(Button::B) => s.clicks.1 = (s.clicks.1 + 1).min(8),
             None => {}
         }
-        (s.tilt, s.battery, s.mic) = (i.tilt, i.battery, i.mic);
+        (s.tilt, s.motion, s.battery, s.mic) = (i.tilt, i.motion, i.battery, i.mic);
     }
 
     /// The frame to show, if the script made a new one.
@@ -281,6 +283,10 @@ impl Host for Board {
         let was = *n > 0;
         *n = n.saturating_sub(1);
         was
+    }
+
+    fn motion(&self) -> ([f32; 3], [f32; 3]) {
+        self.rt().lock().motion
     }
 
     fn tilt(&self) -> [f32; 3] {

@@ -260,7 +260,7 @@ kept on the face: run them from the menu's *Scripts* page, by asking, or from Le
 be written and changed by hand. Hold the left button to leave a script.
 
 A script is a [Rhai](https://rhai.rs) program with the screen to itself: it draws a frame, calls `show()`
-and loops. It can read the touch screen, both buttons, the motion sensor, the microphone's level and the
+and loops. It can read the touch screen, both buttons, the motion sensor (raw acceleration and turning, for games that steer by tilting), the microphone's level and the
 battery; draw shapes and text; buzz, play tones, speak, record and transcribe speech; switch the light and
 the screen's brightness; make web requests, ask the chat model, and run read-only commands on the paired Mac;
 keep values between runs; and read and write the I2C bus the board's chips are on. The whole list is in
@@ -309,6 +309,10 @@ For LensFlash. `POST /api/pair` with `{name, host, port, token}` asks the face t
 | GET | `/api/scripts` · `/api/script?name=` | → `{scripts:[{name, description, bytes}], running, error, log}` · `{name, description, code}` |
 | POST | `/api/script` | `{name, description, code}`; 400 with the mistake and its line if it doesn't compile |
 | POST | `/api/script/run` · `/stop` · `/remove` | `{name}` |
+| GET | `/api/screen` | what is on the screen now: `LFS1`, width and height (16 bits, low byte first), then runs of a length (16 bits) and red, green, blue; 409 while asleep |
+| POST | `/api/ask` | `{text}`: a typed question, answered aloud and kept in the chat history; 409 while busy |
+| GET | `/api/log` | the face's last log lines, as text |
+| POST | `/api/firmware` | an app image as the body: written to the other slot, checked, then the face restarts into it |
 
 ## How it renders
 

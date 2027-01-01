@@ -13,45 +13,43 @@ struct MenuBarLabel: View {
     }
 }
 
-/// What the menu bar item shows: how things stand, what waits, and the last few commands.
+/// What the menu bar item shows: the watch and how it is, and the commands that wait.
 struct MenuBarView: View {
     @ObservedObject var manager: ManagerModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(manager.paired == nil ? Color.secondary : manager.reachable ? .green : .orange)
-                    .frame(width: 8, height: 8)
-                Text(manager.summary).font(.headline)
-            }
-            if manager.paired != nil, !manager.macAccessEnabled {
-                Text("Mac access is switched off.").font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                if manager.paired != nil {
+                    // Live only while this panel is open.
+                    FacePreview(screen: manager.screen, diameter: 96)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(manager.paired?.name ?? "No watch paired")
+                        .font(.headline)
+                        .lineLimit(1)
+                    if manager.paired != nil {
+                        StatusLabel(manager: manager, screen: manager.screen).font(.callout)
+                    } else {
+                        Text("Open LensFlash to pair one.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    if manager.paired != nil, !manager.macAccessEnabled {
+                        Label("Mac access is off", systemImage: "hand.raised.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
+                }
+                Spacer(minLength: 0)
             }
 
             if !manager.pending.isEmpty {
                 Divider()
-                Text("Waiting for you").font(.caption).foregroundStyle(.secondary)
                 ForEach(manager.pending.prefix(3)) { record in
                     PendingRequest(manager: manager, record: record, compact: true)
                 }
                 if manager.pending.count > 3 {
                     Text("and \(manager.pending.count - 3) more").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            let recent = manager.records.filter { $0.state != .pending }.prefix(4)
-            if !recent.isEmpty {
-                Divider()
-                Text("Recent commands").font(.caption).foregroundStyle(.secondary)
-                ForEach(Array(recent)) { record in
-                    HStack(spacing: 6) {
-                        Text(record.command).font(.caption.monospaced()).lineLimit(1).truncationMode(.tail)
-                        Spacer()
-                        Text(LoggedCommand.outcome(record))
-                            .font(.caption)
-                            .foregroundStyle(LoggedCommand.failed(record) ? .red : .secondary)
-                    }
                 }
             }
 
@@ -62,7 +60,7 @@ struct MenuBarView: View {
                 Button("Quit") { NSApp.terminate(nil) }
             }
         }
-        .padding(12)
-        .frame(width: 340)
+        .padding(16)
+        .frame(width: 320)
     }
 }

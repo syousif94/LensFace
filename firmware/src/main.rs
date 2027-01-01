@@ -14,6 +14,7 @@ mod heap;
 mod imu;
 mod input;
 mod library;
+mod logs;
 mod mac;
 mod mic;
 mod net;
@@ -114,7 +115,7 @@ fn chime() -> Vec<i16> {
 
 fn main() -> Result<()> {
     esp_idf_svc::sys::link_patches();
-    esp_idf_svc::log::EspLogger::initialize_default();
+    logs::start();
     info!("LensFace {}", env!("CARGO_PKG_VERSION"));
 
     let p = Peripherals::take()?;
@@ -551,7 +552,7 @@ fn render_loop(
                 FreeRtos::delay_ms(10);
                 held(&buttons)
             };
-            let wanted = shared.script.wanted() || shared.pairing_asked().is_some();
+            let wanted = shared.script.wanted() || shared.pairing_asked().is_some() || shared.ask.lock().unwrap().is_some();
             if !press && ring.is_none() && sleep_asked != Some(false) && !wanted {
                 // Wait for a button, or for the next look at the timers and the battery light. The chip
                 // dozes meanwhile.
@@ -670,6 +671,7 @@ fn render_loop(
                     _ => None,
                 },
                 tilt: [angles.pitch, angles.yaw, angles.roll],
+                motion: imu.as_ref().map_or(([0.0, 0.0, 1.0], [0.0; 3]), |i| i.raw),
                 battery: level,
                 mic: mic.as_ref().map_or(-96.0, |m| m.lock().unwrap().db),
             });
@@ -716,6 +718,19 @@ fn render_loop(
             match voice.ready() {
                 Ok(()) => voice.begin_hands_free(),
                 Err(why) => face.notify("Can't chat yet", why, 2.5),
+            }
+        }
+        // a question typed in LensFlash starts a chat of its own
+        if !voice.busy() && ring.is_none() && !scripting && !shared.updating.load(Ordering::Acquire) {
+            if let Some(question) = shared.ask.lock().unwrap().take() {
+                if screen != Screen::Face {
+                    screen = Screen::Face;
+                    face.invalidate();
+                }
+                match voice.ready() {
+                    Ok(()) => voice.ask(question),
+                    Err(why) => face.notify("Can't chat yet", why, 2.5),
+                }
             }
         }
         // a short buzz says the wake word was heard; it lasts until the next frame
@@ -1022,6 +1037,9 @@ fn render_loop(
             }
         }
         let t3 = Instant::now();
+        if shared.shot.wanted() {
+            shared.shot.give(frame.packed());
+        }
         parts[0] += t1 - t0;
         parts[1] += t2 - t1;
         parts[2] += t3 - t2;

@@ -7,7 +7,9 @@ Serve the watch's web API with canned chats, skills and scripts:
 
 In LensFlash choose "Add by Address" and give 127.0.0.1:8099 (or pass --bonjour to be found on
 the network; that uses the system's dns-sd tool). Pairing is accepted by itself two seconds
-after it is asked for, as if the watch's right button had been pressed. To pair without
+after it is asked for, as if the watch's right button had been pressed. Its screen shows two
+eyes that look from side to side and blink; --asleep switches the screen off, and --old leaves
+out what older firmware lacks (the screen, the log, questions typed on the Mac, and firmware over Wi-Fi). To pair without
 touching the window, start the app with the address:
 
     LensFlash.app/Contents/MacOS/LensFlash -pairWith 127.0.0.1:8099
@@ -23,7 +25,9 @@ Only the Python standard library is used.
 """
 import argparse
 import json
+import math
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -37,6 +41,54 @@ WATCH_ID = "a1b2c3d4e5f6"
 VERSION = "0.9.0-fake"
 
 
+SIDE = 466
+
+
+def screen_frame(now):
+    """The screen as /api/screen sends it: black, with two white eyes that drift and blink."""
+    look = int(36 * math.sin(now * 1.6))
+    lift = int(10 * math.sin(now * 0.9))
+    # A blink every four seconds, a fifth of a second long.
+    blink = now % 4.0
+    half_height = 4 if blink < 0.2 else 50
+    half_width = 40
+    middle = SIDE // 2 + lift
+    centres = (SIDE // 2 - 90 + look, SIDE // 2 + 90 + look)
+    runs = []
+
+    def put(count, colour):
+        if runs and runs[-1][1] == colour:
+            count += runs[-1][0]
+            runs.pop()
+        while count > 65535:
+            runs.append((65535, colour))
+            count -= 65535
+        if count:
+            runs.append((count, colour))
+
+    black, white, blue = (0, 0, 0), (255, 255, 255), (45, 125, 245)
+    for y in range(SIDE):
+        dy = y - middle
+        if abs(dy) > half_height:
+            put(SIDE, black)
+            continue
+        # An ellipse: the eye is as wide at this row as its height allows.
+        reach = int(half_width * math.sqrt(1 - (dy / half_height) ** 2))
+        x = 0
+        for centre in centres:
+            put(centre - reach - x, black)
+            if half_height > 10 and 14 <= dy <= 36:
+                put(reach - 14, white)
+                put(28, blue)
+                put(reach - 14 + 1, white)
+            else:
+                put(2 * reach + 1, white)
+            x = centre + reach + 1
+        put(SIDE - x, black)
+    body = b"LFS1" + struct.pack("<HH", SIDE, SIDE)
+    return body + b"".join(struct.pack("<HBBB", count, *colour) for count, colour in runs)
+
+
 def pairing_code(token):
     """FNV-1a (32 bit) of the token, modulo 10000: the code both ends show."""
     value = 0x811C9DC5
@@ -46,9 +98,16 @@ def pairing_code(token):
 
 
 class Watch:
-    def __init__(self, state_file, decline):
+    def __init__(self, state_file, decline, asleep=False, old=False):
         self.state_file = state_file
         self.decline = decline
+        self.asleep = asleep
+        self.old = old
+        self.version = VERSION
+        self.frames = 0
+        self.started = time.time()
+        self.asked = None       # {"text", "at"}: a question typed on the Mac, being answered
+        self.lines = ["boot: LensFace %s" % VERSION, "wifi: joined Pretend Wi-Fi", "web: listening on port 80"]
         self.paired = None      # {"name", "host", "port", "token"}
         self.asking = None      # the same, plus "at"
         self.declined = None    # the token that was turned down
@@ -82,8 +141,21 @@ class Watch:
             json.dump({"paired": self.paired}, file)
         os.chmod(self.state_file, 0o600)
 
+    def note(self, line):
+        self.lines = (self.lines + ["%7.1f %s" % (time.time() - self.started, line)])[-200:]
+
     def settle(self):
-        """Presses the button two seconds after a pairing was asked for."""
+        """Presses the button two seconds after a pairing was asked for, and answers a question
+        two seconds after it was typed."""
+        if self.asked and time.time() - self.asked["at"] >= 2:
+            asked, self.asked = self.asked, None
+            now = int(time.time())
+            newest = max(self.chats, key=int) if self.chats else None
+            # A question soon after the last one carries the chat on; a later one starts another.
+            key = newest if newest and now - self.chats[newest][-1]["t"] < 300 else str(now)
+            self.chats.setdefault(key, []).append(
+                {"t": now, "q": asked["text"], "a": "You typed: %s. I am only a pretend watch." % asked["text"], "tools": ["Thinking"]})
+            self.note("chat: answered")
         if self.asking and time.time() - self.asking["at"] >= 2:
             asking, self.asking = self.asking, None
             if self.decline:
@@ -99,12 +171,21 @@ class Handler(BaseHTTPRequestHandler):
     watch = None
 
     def log_message(self, format, *args):
-        print("  " + format % args)
+        # The screen is asked for several times a second; its lines would bury the others.
+        if "/api/screen" not in format % args:
+            print("  " + format % args)
 
     def answer(self, body, status=200):
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send(self, data, kind):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -146,8 +227,9 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({
                 "config": {"brightness": 80},
                 "device": {
-                    "id": WATCH_ID, "name": "LensFace (pretend)", "version": VERSION, "free_heap": 123456,
+                    "id": WATCH_ID, "name": "LensFace (pretend)", "version": watch.version, "free_heap": 123456,
                     "net": {"sta_ssid": "Pretend Wi-Fi", "sta_ip": "127.0.0.1", "ap": False},
+                    "power": {"asleep": watch.asleep, "now": None, "last_sleep": None},
                     "has_key": True, "models": {"chat": "some/model"}, "update": {"available": False},
                     "mac": {"paired": watch.paired is not None, "name": watch.paired["name"] if watch.paired else ""},
                 },
@@ -165,6 +247,15 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({"ok": True, "state": state})
         elif not self.authorised():
             return
+        elif url.path == "/api/screen" and not watch.old:
+            if watch.asleep:
+                return self.answer({"error": "asleep"}, 409)
+            self.send(screen_frame(time.time() - watch.started), "application/octet-stream")
+            watch.frames += 1
+            if watch.frames % 20 == 0:
+                print("  %d screens sent, %.1f s after starting" % (watch.frames, time.time() - watch.started))
+        elif url.path == "/api/log" and not watch.old:
+            self.send(("\n".join(watch.lines) + "\n").encode(), "text/plain; charset=utf-8")
         elif url.path == "/api/chats":
             chats = [{"id": key, "at": int(key), "title": turns[0]["q"], "turns": len(turns), "bytes": len(json.dumps(turns))}
                      for key, turns in watch.chats.items()]
@@ -202,6 +293,20 @@ class Handler(BaseHTTPRequestHandler):
         watch = self.watch
         watch.settle()
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/firmware" and not watch.old:
+            # The body is the image itself, not JSON. It is read whole before anything is answered.
+            length = int(self.headers.get("Content-Length", "0"))
+            image = self.rfile.read(length)
+            if not self.authorised():
+                return
+            if watch.asked:
+                return self.fail(400, "Busy: end the chat or the timer first")
+            if length < 1024 or len(image) != length or image[0] != 0xE9:
+                return self.fail(400, "The image is not a LensFace firmware image")
+            watch.version = "0.9.1-fake"
+            watch.note("update: installed %d bytes over Wi-Fi; restarting" % length)
+            print("installed %d bytes of firmware; now version %s" % (length, watch.version))
+            return self.answer({"ok": True})
         body = self.body()
         if path == "/api/pair":
             if not all(body.get(key) for key in ("name", "host", "port", "token")):
@@ -221,6 +326,14 @@ class Handler(BaseHTTPRequestHandler):
             watch.paired = None
             watch.save()
             print("unpaired")
+        elif path == "/api/ask" and not watch.old:
+            text = str(body.get("text", "")).strip()
+            if not text:
+                return self.fail(400, "Nothing was asked")
+            if watch.asked:
+                return self.answer({"error": "busy"}, 409)
+            watch.asked = {"text": text, "at": time.time()}
+            watch.note("chat: asked from the Mac: " + text)
         elif path == "/api/chat/remove":
             if watch.chats.pop(str(body.get("id", "")), None) is None:
                 return self.fail(404, "No such chat")
@@ -247,6 +360,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in watch.scripts:
                 return self.fail(404, "No such script")
             watch.running, watch.error, watch.log = name, None, ["started " + name]
+            watch.note("script: started " + name)
         elif path == "/api/script/stop":
             watch.running = None
             watch.log.append("stopped")
@@ -301,6 +415,8 @@ def main():
     parser.add_argument("--state-file", default=os.path.join(tempfile.gettempdir(), "lensface-fake-watch.json"))
     parser.add_argument("--bonjour", action="store_true", help="advertise _lensface._tcp with dns-sd so the app finds it")
     parser.add_argument("--decline", action="store_true", help="decline pairing instead of accepting it")
+    parser.add_argument("--asleep", action="store_true", help="the screen is off: /api/screen answers 409")
+    parser.add_argument("--old", action="store_true", help="older firmware: no /api/screen, /api/ask, /api/log or /api/firmware")
     parser.add_argument("--pair", metavar="HOST:PORT:TOKEN", help="start already paired with a Mac at this address")
     parser.add_argument("--run", metavar="COMMAND", help="ask the paired Mac to run a command, then exit")
     parser.add_argument("--write", action="store_true", help="with --run: the command changes things, so it needs approval")
@@ -311,7 +427,7 @@ def main():
     if options.run is not None:
         ask_mac(options.state_file, options.run, options.write, options.reason, options.source)
 
-    watch = Watch(options.state_file, options.decline)
+    watch = Watch(options.state_file, options.decline, options.asleep, options.old)
     if options.pair:
         host, port, token = options.pair.rsplit(":", 2)
         watch.paired = {"name": "Mac", "host": host, "port": int(port), "token": token}

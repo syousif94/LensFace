@@ -89,6 +89,39 @@ pub struct Shared {
     /// A Mac that asked to pair and waits for the button.
     pub pairing: Mutex<Option<crate::mac::Pairing>>,
     pub script: crate::script::Runtime,
+    /// A question typed in LensFlash; the render loop starts a chat with it.
+    pub ask: Mutex<Option<String>>,
+    pub shot: Shot,
+}
+
+/// A picture of the screen for LensFlash: the web server asks, the render loop takes it.
+#[derive(Default)]
+pub struct Shot {
+    state: Mutex<(bool, Option<Vec<u8>>)>,
+    taken: std::sync::Condvar,
+}
+
+impl Shot {
+    /// Ask for a picture and wait for it. `None` if the render loop didn't come round in time.
+    pub fn take(&self, wait: std::time::Duration) -> Option<Vec<u8>> {
+        let mut s = self.state.lock().unwrap();
+        s.0 = true;
+        s.1 = None;
+        let (mut s, _) = self.taken.wait_timeout_while(s, wait, |s| s.1.is_none()).unwrap();
+        s.0 = false;
+        s.1.take()
+    }
+
+    pub fn wanted(&self) -> bool {
+        self.state.lock().unwrap().0
+    }
+
+    pub fn give(&self, picture: Vec<u8>) {
+        let mut s = self.state.lock().unwrap();
+        s.0 = false;
+        s.1 = Some(picture);
+        self.taken.notify_all();
+    }
 }
 
 fn chip_id() -> String {
@@ -121,6 +154,8 @@ impl Shared {
             id: chip_id(),
             pairing: Mutex::new(None),
             script: Default::default(),
+            ask: Mutex::new(None),
+            shot: Shot::default(),
         }
     }
 

@@ -28,11 +28,14 @@ struct WatchState: Decodable, Equatable {
     var hasKey: Bool?
     var macPaired: Bool?
     var macName: String?
+    /// Whether its screen is off to save power.
+    var asleep: Bool?
 
     private enum Keys: String, CodingKey { case device }
-    private enum Device: String, CodingKey { case id, name, version, free_heap, net, has_key, mac }
+    private enum Device: String, CodingKey { case id, name, version, free_heap, net, has_key, mac, power }
     private enum Net: String, CodingKey { case sta_ssid, sta_ip }
     private enum Mac: String, CodingKey { case paired, name }
+    private enum Power: String, CodingKey { case asleep }
 
     init(from decoder: Decoder) throws {
         guard let device = try? decoder.container(keyedBy: Keys.self).nestedContainer(keyedBy: Device.self, forKey: .device) else { return }
@@ -48,6 +51,9 @@ struct WatchState: Decodable, Equatable {
         if let mac = try? device.nestedContainer(keyedBy: Mac.self, forKey: .mac) {
             macPaired = mac.lenient(.paired)
             macName = mac.lenient(.name)
+        }
+        if let power = try? device.nestedContainer(keyedBy: Power.self, forKey: .power) {
+            asleep = power.lenient(.asleep)
         }
     }
 }

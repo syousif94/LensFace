@@ -64,6 +64,8 @@ struct ManagerChecks {
         pairing()
         parsing()
         decoding()
+        screen()
+        firmware()
         try storage()
         runner()
         await requests()
@@ -145,6 +147,8 @@ struct ManagerChecks {
         check(sparse != nil && sparse?.version == nil && sparse?.network == nil && sparse?.hasKey == false && sparse?.id == nil, "missing and odd fields are left out, not failed on")
         let empty: WatchState? = decode("{}")
         check(empty != nil && empty?.id == nil, "a state without a device still decodes")
+        let dozing: WatchState? = decode(#"{"device":{"power":{"asleep":true,"now":null}}}"#)
+        check(dozing?.asleep == true && state?.asleep == nil, "a sleeping watch says so")
 
         let chats: WatchReply? = decode(#"{"ok":true,"chats":[{"id":"1767225600","at":1767225600,"title":"first question…","turns":3,"bytes":812},{"id":1767225700}]}"#)
         check(chats?.chats?.count == 2 && chats?.chats?[0] == ChatSummary(id: "1767225600", at: 1_767_225_600, title: "first question…", turns: 3, bytes: 812), "the chat list is read")
@@ -170,6 +174,59 @@ struct ManagerChecks {
         let numeric: WatchReply? = decode(#"{"ok":true,"code":1234}"#)
         let waiting: WatchReply? = decode(#"{"ok":true,"state":"waiting"}"#)
         check(pair?.code == "0331" && numeric?.code == "1234" && waiting?.state == "waiting", "pairing answers are read")
+    }
+
+    // MARK: - The screen
+
+    static func screen() {
+        func frame(_ width: Int, _ height: Int, _ runs: [(Int, UInt8, UInt8, UInt8)]) -> Data {
+            var data = Data("LFS1".utf8) + Data([UInt8(width & 255), UInt8(width >> 8), UInt8(height & 255), UInt8(height >> 8)])
+            for (count, red, green, blue) in runs { data += Data([UInt8(count & 255), UInt8(count >> 8), red, green, blue]) }
+            return data
+        }
+        func failure(_ data: Data) -> ScreenFrame.Failure? {
+            do { _ = try ScreenFrame.decode(data); return nil } catch { return error as? ScreenFrame.Failure }
+        }
+
+        // Three by two: a run may end a row and carry on into the next.
+        let small = try? ScreenFrame.decode(frame(3, 2, [(2, 255, 0, 0), (3, 0, 255, 0), (1, 1, 2, 3)]))
+        check(small?.width == 3 && small?.height == 2, "the size is read, low byte first")
+        check(small.map { [UInt8]($0.rgba) } == [255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255,
+                                                 0, 255, 0, 255, 0, 255, 0, 255, 1, 2, 3, 255], "runs fill rows left to right, top to bottom, opaque")
+        check((try? ScreenFrame.decode(frame(3, 2, [(0, 9, 9, 9), (6, 7, 7, 7), (0, 9, 9, 9)])))?.rgba.first == 7, "an empty run adds nothing")
+
+        // The watch's own size, in runs longer than a byte and at the limit of a count.
+        let pixels = 466 * 466
+        let whole = try? ScreenFrame.decode(frame(466, 466, [(65535, 0, 0, 0), (65535, 10, 20, 30), (65535, 0, 0, 0), (pixels - 3 * 65535, 255, 255, 255)]))
+        check(whole?.width == 466 && whole?.height == 466 && whole?.rgba.count == pixels * 4, "a whole screen decodes")
+        check(whole.map { [UInt8]($0.rgba[(65535 * 4)..<(65535 * 4 + 4)]) } == [10, 20, 30, 255] && whole?.rgba.last == 255, "with its runs in their places")
+        // A slice of a larger buffer reads the same.
+        let padded = Data("xx".utf8) + frame(1, 1, [(1, 4, 5, 6)])
+        check((try? ScreenFrame.decode(padded.dropFirst(2))).map { [UInt8]($0.rgba) } == [4, 5, 6, 255], "a slice decodes like the whole")
+
+        check(failure(Data()) == .notAFrame && failure(Data("LFS1".utf8)) == .notAFrame && failure(Data("LFS1\u{1}\u{0}\u{1}".utf8)) == .notAFrame, "a body too short for a header is no frame")
+        check(failure(Data("LFS2".utf8) + frame(1, 1, [(1, 0, 0, 0)]).dropFirst(4)) == .notAFrame && failure(Data(#"{"error":"asleep"}"#.utf8)) == .notAFrame, "nor is anything that does not start with LFS1")
+        check(failure(frame(0, 466, [])) == .badSize && failure(frame(466, 0, [])) == .badSize, "a side of zero is refused")
+        check(failure(frame(ScreenFrame.maxSide + 1, 1, [])) == .badSize && failure(frame(65535, 65535, [(1, 0, 0, 0)])) == .badSize, "a huge size is refused before any memory is taken")
+        check(failure(frame(3, 2, [(5, 1, 1, 1)])) == .truncated && failure(frame(3, 2, [])) == .truncated, "runs that stop short are refused")
+        check(failure(frame(3, 2, [(6, 1, 1, 1)]).dropLast(2)) == .truncated && failure(frame(3, 2, [(6, 1, 1, 1)]) + Data([1])) == .truncated, "so is a run cut in the middle")
+        check(failure(frame(3, 2, [(7, 1, 1, 1)])) == .tooManyPixels && failure(frame(3, 2, [(6, 1, 1, 1), (1, 2, 2, 2)])) == .tooManyPixels, "runs that overflow the picture are refused")
+        check(failure(frame(2, 2, [(65535, 1, 1, 1), (65535, 1, 1, 1)])) == .tooManyPixels, "however long they claim to be")
+    }
+
+    // MARK: - Firmware files
+
+    static func firmware() {
+        let app = Data([0xE9]) + Data(repeating: 0, count: 0x20000)
+        check(FirmwareImage.problem(forWiFi: app) == nil, "an app image may be sent")
+        var full = app
+        full[0x8000] = 0xAA
+        full[0x8001] = 0x50
+        check(FirmwareImage.problem(forWiFi: full)?.contains("whole-flash") == true, "the whole-flash image is told apart by its partition table")
+        check(FirmwareImage.problem(forWiFi: (Data("xx".utf8) + full).dropFirst(2))?.contains("whole-flash") == true, "in a slice too")
+        check(FirmwareImage.problem(forWiFi: Data()) != nil && FirmwareImage.problem(forWiFi: Data([0xE9, 0, 0])) != nil, "an empty or tiny file is refused")
+        check(FirmwareImage.problem(forWiFi: Data(repeating: 0x7F, count: 4096)) != nil, "so is a file that does not begin like an image")
+        check(FirmwareImage.problem(forWiFi: Data([0xE9]) + Data(count: FirmwareImage.largestApp)) != nil, "and one too large for the watch")
     }
 
     // MARK: - Files
@@ -568,6 +625,58 @@ struct ManagerChecks {
         try await client.removeScript(address, token: token, name: "check-script")
         let stopped = try await client.scripts(address, token: token)
         check(stopped.running == nil && !stopped.scripts.contains { $0.name == "check-script" }, "and is stopped and removed")
+
+        // The screen, the log, a typed question and firmware over Wi-Fi: only on firmware that has them.
+        do {
+            let first = try ScreenFrame.decode(try await client.screen(address, token: token))
+            check(first.width == 466 && first.height == 466, "the screen is 466 on a side")
+            let log = try await client.log(address, token: token)
+            print("screen: \(first.width)x\(first.height); log: \(log.split(separator: "\n").count) lines")
+            let before = try await client.chats(address, token: token).reduce(0) { $0 + $1.turns }
+            try await client.ask(address, token: token, text: "a question typed on the Mac")
+            do {
+                try await client.ask(address, token: token, text: "another at once")
+                check(false, "a busy watch must refuse a second question")
+            } catch let failure as WatchFailure {
+                check(failure.status == 409, "a busy watch refuses with 409")
+            }
+            try await Task.sleep(nanoseconds: 2_500_000_000)
+            let grown = try await client.chats(address, token: token)
+            check(grown.reduce(0) { $0 + $1.turns } == before + 1, "the question becomes a turn")
+            let asked = try await client.chat(address, token: token, id: grown[0].id)
+            check(asked.last?.q == "a question typed on the Mac" && asked.last?.a.isEmpty == false, "with its answer")
+
+            // Firmware over Wi-Fi: the image is sent whole, and the watch then runs it.
+            let image = Data([0xE9]) + Data(repeating: 0x5A, count: 300_000)
+            let sent = Counter()
+            try await client.installFirmware(address, token: token, image: image) { fraction in
+                if fraction >= 1 { sent.add() }
+            }
+            check(sent.value >= 1, "the upload reports its progress to the end")
+            let updated = try await client.state(address)
+            check(updated.version != nil && updated.version != state.version, "the watch runs the new firmware")
+            print("firmware: \(state.version ?? "-") became \(updated.version ?? "-")")
+            do {
+                try await client.installFirmware(address, token: "not-the-token", image: image) { _ in }
+                check(false, "firmware needs the token")
+            } catch let failure as WatchFailure {
+                check(failure.status == 401, "firmware is refused without the token")
+            }
+            do {
+                try await client.installFirmware(address, token: token, image: Data(repeating: 0, count: 4096)) { _ in }
+                check(false, "a file that is no image must not be sent")
+            } catch let failure as WatchFailure {
+                check(failure.status == nil, "a file that is no image is refused before it is sent")
+            }
+            do {
+                _ = try await client.screen(address, token: "not-the-token")
+                check(false, "the screen needs the token")
+            } catch let failure as WatchFailure {
+                check(failure.status == 401, "the screen is refused without the token")
+            }
+        } catch let failure as WatchFailure where failure.status == 404 {
+            print("this firmware has no screen, log or ask: \(failure.message)")
+        }
         print("watch API checks passed")
 
         guard let serveFor else {

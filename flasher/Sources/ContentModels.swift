@@ -8,11 +8,46 @@ final class ChatsModel: ObservableObject {
     @Published private(set) var onWatch: Set<String>?
     @Published private(set) var status: String?
     @Published private(set) var syncing = false
+    /// A question typed here is on its way to the watch, or the watch is still answering it.
+    @Published private(set) var asking = false
+    /// Why the last typed question was not taken.
+    @Published var askError: String?
 
     private unowned let manager: ManagerModel
 
     init(manager: ManagerModel) {
         self.manager = manager
+    }
+
+    /// Sends a typed question to the watch, which answers aloud. Then reads the chats every
+    /// two seconds until the turn has arrived, for up to a minute. Answers the id of the chat
+    /// the question landed in, or nil when the watch refused it or the turn never showed.
+    func ask(_ text: String) async -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !asking, let connection = manager.connection else { return nil }
+        asking = true
+        defer { asking = false }
+        askError = nil
+        let before = Dictionary(uniqueKeysWithValues: chats.map { ($0.id, $0.turns.count) })
+        do {
+            try await manager.client.ask(connection.address, token: connection.token, text: text)
+        } catch let failure as WatchFailure where failure.status == 409 {
+            askError = "The watch is in the middle of a chat. Try again when it has finished."
+            return nil
+        } catch let failure as WatchFailure where failure.status == 404 {
+            askError = "This watch's firmware cannot take typed questions yet. Update it first."
+            return nil
+        } catch {
+            askError = error.localizedDescription
+            return nil
+        }
+        for _ in 0..<30 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return nil }
+            await sync()
+            if let grown = chats.first(where: { $0.turns.count > before[$0.id, default: 0] }) { return grown.id }
+        }
+        return nil
     }
 
     private var archive: ChatArchive? { manager.archiveWatchID.map { ChatArchive(watchID: $0) } }

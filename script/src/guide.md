@@ -32,7 +32,12 @@ tap()            #{ x, y } once for each tap, else ()      let t = tap(); if t !
 swipe()          "left" "right" "up" "down" once for each swipe, else ""
 pressed("a")     true once for each click of the left ("a") or right ("b") button
 button("b")      true while it is held
-tilt()           #{ pitch, yaw, roll } in degrees
+tilt()           #{ pitch, yaw, roll } in degrees: where the face's eyes look, smoothed; not for games
+accel()          #{ x, y, z } in g, along the screen's right, up and out. Lying flat, screen up: 0, 0, 1.
+                 Held upright facing you: 0, 1, 0. Tipped so the right edge is lower, x falls toward -1,
+                 so things roll downhill with  vx -= accel().x  and a paddle steers with
+                 paddle_x = 233 - accel().x * 400
+gyro()           #{ x, y, z } how fast it turns, in degrees a second around the same axes
 mic()            how loud the room is, in dB below full scale (about -60 quiet, -20 loud)
 battery()        percent, or -1 when unknown
 

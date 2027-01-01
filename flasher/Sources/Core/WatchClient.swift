@@ -14,6 +14,8 @@ actor WatchClient {
     static let shared = WatchClient()
 
     private let session: URLSession
+    /// For sending firmware, which takes far longer than any other call.
+    private let uploads: URLSession
     private var last: Task<Void, Never>?
 
     init() {
@@ -24,6 +26,12 @@ actor WatchClient {
         configuration.waitsForConnectivity = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration)
+        let patient = URLSessionConfiguration.ephemeral
+        patient.timeoutIntervalForRequest = 180
+        patient.timeoutIntervalForResource = 600
+        patient.httpMaximumConnectionsPerHost = 1
+        patient.waitsForConnectivity = false
+        uploads = URLSession(configuration: patient)
     }
 
     /// `http://<address><path>?<query>`, the query values percent-encoded. The address may carry a port.
@@ -47,25 +55,37 @@ actor WatchClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let previous = last
         let session = session
-        let turn = Task { () throws -> Data in
-            await previous?.value
+        return try await inTurn { [request] in
             let data: Data, response: URLResponse
             do {
                 (data, response) = try await session.data(for: request)
             } catch {
                 throw WatchFailure(message: "Could not reach the watch: \(error.localizedDescription)")
             }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            guard (200..<300).contains(status), answer?["ok"] as? Bool != false else {
-                throw WatchFailure(message: answer?["error"] as? String ?? "The watch answered with error \(status).", status: status)
-            }
-            return data
+            return try Self.checked(data, response)
+        }
+    }
+
+    /// Runs one exchange with the watch once every earlier one has finished.
+    private func inTurn(_ exchange: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        let previous = last
+        let turn = Task { () throws -> Data in
+            await previous?.value
+            return try await exchange()
         }
         last = Task { _ = try? await turn.value }
         return try await turn.value
+    }
+
+    /// The answer's body, or the failure the watch described.
+    private static func checked(_ data: Data, _ response: URLResponse) throws -> Data {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (200..<300).contains(status), answer?["ok"] as? Bool != false else {
+            throw WatchFailure(message: answer?["error"] as? String ?? "The watch answered with error \(status).", status: status)
+        }
+        return data
     }
 
     private func decoded<T: Decodable>(_ data: Data) throws -> T {
@@ -102,6 +122,55 @@ actor WatchClient {
 
     func unpair(_ address: String, token: String) async throws {
         _ = try await call(address, token: token, path: "/api/unpair", post: [:])
+    }
+
+    // MARK: - The screen, the log, and questions typed on the Mac
+
+    /// The picture on the watch's screen, still packed; `ScreenFrame.decode` unpacks it. The
+    /// failure's status is 409 while the screen is off, and 404 on firmware that cannot do this.
+    func screen(_ address: String, token: String) async throws -> Data {
+        try await call(address, token: token, path: "/api/screen")
+    }
+
+    /// The watch's recent log lines.
+    func log(_ address: String, token: String) async throws -> String {
+        String(decoding: try await call(address, token: token, path: "/api/log"), as: UTF8.self)
+    }
+
+    /// Asks the watch a question as if it had been spoken. The watch answers aloud, and the
+    /// turn appears in its chats. The failure's status is 409 while it is busy with a chat.
+    func ask(_ address: String, token: String, text: String) async throws {
+        _ = try await call(address, token: token, path: "/api/ask", post: ["text": text])
+    }
+
+    // MARK: - Firmware over Wi-Fi
+
+    /// Sends an app image to the watch, which writes it to its spare partition, checks it, and
+    /// restarts into it about a second after answering. `progress` hears how much of the image
+    /// has been sent, from 0 to 1, on some background queue. Takes up to a minute or so; other
+    /// calls wait meanwhile. The failure's status is 400 when the watch refuses (its message
+    /// says why, such as being busy), and 404 on firmware that cannot do this.
+    func installFirmware(_ address: String, token: String, image: Data, progress: @escaping @Sendable (Double) -> Void) async throws {
+        if let problem = FirmwareImage.problem(forWiFi: image) { throw WatchFailure(message: problem) }
+        guard let url = Self.url(address: address, path: "/api/firmware") else {
+            throw WatchFailure(message: "“\(address)” is not an address.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        // The watch is silent while it checks the image, so this waits far longer than other calls.
+        request.timeoutInterval = 180
+        let session = uploads
+        _ = try await inTurn { [request] in
+            let data: Data, response: URLResponse
+            do {
+                (data, response) = try await session.upload(for: request, from: image, delegate: UploadProgress(report: progress))
+            } catch {
+                throw WatchFailure(message: "The image did not reach the watch: \(error.localizedDescription)")
+            }
+            return try Self.checked(data, response)
+        }
     }
 
     // MARK: - Chats
@@ -164,5 +233,38 @@ actor WatchClient {
 
     func removeScript(_ address: String, token: String, name: String) async throws {
         _ = try await call(address, token: token, path: "/api/script/remove", post: ["name": name])
+    }
+}
+
+/// Passes on how much of an upload has been sent.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate {
+    let report: @Sendable (Double) -> Void
+
+    init(report: @escaping @Sendable (Double) -> Void) {
+        self.report = report
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        report(min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+    }
+}
+
+/// What can be told about a firmware file before it is sent anywhere.
+enum FirmwareImage {
+    /// Larger than any app partition the watch has.
+    static let largestApp = 16 << 20
+
+    /// Why `image` cannot be installed over Wi-Fi, or nil when it looks like an app image.
+    /// The watch checks it again, properly; this only catches the wrong file early.
+    static func problem(forWiFi image: Data) -> String? {
+        guard image.count >= 1024, image.first == 0xE9 else { return "This file is not a LensFace firmware image." }
+        // The whole-flash image begins with the bootloader and has the partition table at 0x8000.
+        let table = image.startIndex + 0x8000
+        if image.count > 0x8002, image[table] == 0xAA, image[table + 1] == 0x50 {
+            return "This is the whole-flash image, for flashing over USB. Over Wi-Fi the watch takes the app image, lensface-fw.bin."
+        }
+        guard image.count <= largestApp else { return "This file is too large to be a LensFace app image." }
+        return nil
     }
 }

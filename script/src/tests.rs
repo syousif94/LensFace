@@ -177,6 +177,7 @@ fn the_board_answers_through_the_host() {
         let t = touch();
         print(`${t.down} ${t.x} ${t.y}`);
         print(tilt().roll);
+        print(accel().z + gyro().x);
         print(battery());
         print(mic());
         let c = clock();
@@ -205,7 +206,7 @@ fn the_board_answers_through_the_host() {
     assert_eq!(
         out,
         [
-            "true 100 200", "-3.0", "87", "-48.0", "2026-12-31 18:0 day 4", "1798761600", "GET3", "2",
+            "true 100 200", "-3.0", "1.0", "87", "-48.0", "2026-12-31 18:0 day 4", "1798761600", "GET3", "2",
             "failed: Can't reach the server", "you asked why", "ran ls", "hello there", "said done", "b", "true",
             "[167, 167]", "[1,\"two\"]", "true", "true", "false"
         ]

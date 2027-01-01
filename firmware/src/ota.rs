@@ -106,6 +106,50 @@ pub fn confirm() {
     }
 }
 
+/// Install an app image that the paired Mac sends: `size` bytes, handed over by `read`. The face
+/// restarts into it afterwards (the caller's job, once it has answered).
+pub fn receive(shared: &Shared, size: usize, mut read: impl FnMut(&mut [u8]) -> Result<usize>) -> Result<()> {
+    if size < 64 * 1024 {
+        bail!("That is too small to be firmware");
+    }
+    if shared.busy.load(Ordering::Acquire) {
+        bail!("Busy: end the chat or the timer first");
+    }
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        bail!("Already updating");
+    }
+    shared.updating.store(true, Ordering::Release);
+    let done = (|| {
+        let mut ota = EspOta::new()?;
+        let mut update = ota.initiate_update_with_known_size(OTA_WITH_SEQUENTIAL_WRITES as usize)?;
+        let mut buf = vec![0u8; 4096];
+        let (mut got, mut shown) = (0usize, u8::MAX);
+        while got < size {
+            let want = buf.len().min(size - got);
+            let n = read(&mut buf[..want])?;
+            if n == 0 {
+                bail!("the upload stopped at {got} of {size} bytes");
+            }
+            got += n;
+            update.write(&buf[..n])?;
+            let tenth = (got as u64 * 10 / size as u64) as u8;
+            if tenth != shown {
+                shown = tenth;
+                shared.push(Cmd::Loading(format!("Installing from the Mac... {}%", tenth * 10)));
+            }
+        }
+        // checks the image before switching to it
+        update.complete()?;
+        Ok(())
+    })();
+    if done.is_err() {
+        shared.updating.store(false, Ordering::Release);
+        shared.push(Cmd::Overlay("none".into()));
+    }
+    RUNNING.store(false, Ordering::Release);
+    done
+}
+
 /// Look for an update now and install it if there is one.
 pub fn start(shared: &Arc<Shared>) -> Result<()> {
     if RUNNING.swap(true, Ordering::AcqRel) {

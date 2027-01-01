@@ -52,6 +52,11 @@ pub trait Host {
     fn pressed(&self, b: Button) -> bool;
     /// Pitch, yaw and roll in degrees.
     fn tilt(&self) -> [f32; 3];
+    /// The motion sensor as it reads now: acceleration in g and turning in degrees a second, each
+    /// along the screen's right, up and out.
+    fn motion(&self) -> ([f32; 3], [f32; 3]) {
+        ([0.0, 0.0, 1.0], [0.0; 3])
+    }
     fn battery(&self) -> Option<u8>;
     /// Loudness of the room in dBFS.
     fn mic(&self) -> f32;
@@ -273,6 +278,17 @@ fn engine(host: Option<Rc<dyn Host>>) -> Engine {
     e.register_fn("button", move |b: &str| button(b).map(|b| h.button(b)));
     let h = host.clone();
     e.register_fn("pressed", move |b: &str| button(b).map(|b| h.pressed(b)));
+    let axes = |[x, y, z]: [f32; 3]| {
+        let mut m = Map::new();
+        m.insert("x".into(), x.into());
+        m.insert("y".into(), y.into());
+        m.insert("z".into(), z.into());
+        m
+    };
+    let h = host.clone();
+    e.register_fn("accel", move || axes(h.motion().0));
+    let h = host.clone();
+    e.register_fn("gyro", move || axes(h.motion().1));
     let h = host.clone();
     e.register_fn("tilt", move || {
         let [pitch, yaw, roll] = h.tilt();
