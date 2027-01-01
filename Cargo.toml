@@ -2,7 +2,7 @@
 # The ESP32 firmware lives in ./firmware and is built on its own (it needs the Xtensa toolchain).
 [workspace]
 resolver = "2"
-members = ["face-core", "face-sim", "tune"]
+members = ["face-core", "face-sim", "tune", "script"]
 exclude = ["firmware", "flasher-rs"]
 
 [profile.release]

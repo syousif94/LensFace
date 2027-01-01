@@ -17,6 +17,8 @@ const TILE: Rgb = Rgb(36, 36, 38);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MenuItem {
+    Scripts,
+    History,
     Wifi,
     Background,
     Hud,
@@ -24,7 +26,7 @@ pub enum MenuItem {
     Restart,
 }
 
-const BUTTONS: [&[MenuItem]; 3] = [&[MenuItem::Wifi, MenuItem::Background], &[MenuItem::Hud, MenuItem::Update], &[MenuItem::Restart]];
+const BUTTONS: [&[MenuItem]; 4] = [&[MenuItem::Scripts, MenuItem::History], &[MenuItem::Wifi, MenuItem::Background], &[MenuItem::Hud, MenuItem::Update], &[MenuItem::Restart]];
 const LAST: usize = BUTTONS.len();
 const PAGE_W: f32 = 466.0;
 const TOP: f32 = 98.0;
@@ -64,6 +66,9 @@ pub struct MenuInfo {
     pub power: String,
     pub ip: String,
     pub update: String,
+    /// The lines under *Scripts* and *History*.
+    pub scripts: String,
+    pub history: String,
 }
 
 pub struct Menu {
@@ -196,6 +201,8 @@ impl Menu {
         let value_font = FontRenderer::new::<fonts::u8g2_font_helvR14_tf>().with_ignore_unknown_chars(true);
         ras.fill(f, &rrect(c - TILE_W / 2.0, top, TILE_W, TILE_H, 28.0), Paint::Over(TILE, 1.0));
         let (label, value) = match item {
+            MenuItem::Scripts => ("Scripts", self.info.scripts.as_str()),
+            MenuItem::History => ("History", self.info.history.as_str()),
             MenuItem::Wifi => ("Wi-Fi", self.info.ip.as_str()),
             MenuItem::Background => ("Background", background_index(self.bg).map_or("Custom", |i| BACKGROUNDS[i].0)),
             MenuItem::Hud => ("Debug HUD", if self.hud_on { "On" } else { "Off" }),
@@ -271,7 +278,7 @@ mod tests {
         assert_eq!((m.page, m.x), (0, 0.0));
         swipe(&mut m, -40.0, -900.0);
         assert_eq!((m.page, m.x), (1, PAGE_W));
-        for _ in 0..4 {
+        for _ in 0..5 {
             swipe(&mut m, -40.0, -900.0);
         }
         assert_eq!((m.page, m.x), (LAST, LAST as f32 * PAGE_W));

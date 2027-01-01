@@ -16,11 +16,28 @@ AMOLED over QSPI, BMI270 IMU), with a phone-friendly setup page served by the de
 | `firmware/` | ESP-IDF (std) firmware: board power-up, CO5300 driver, BMI270, Wi-Fi hotspot + captive portal, HTTP API, NVS storage, OpenRouter, updates from GitHub releases. |
 | `wake/` | Trains the "lens" wake word on a Mac from synthetic speech and simulated rooms. See [`wake/README.md`](wake/README.md). |
 | `tune/` | Tunes the wake word's last two layers to one voice. The setup page runs it as WebAssembly (`scripts/build-tune.sh` builds it). |
-| `flasher/` | LensFlash, a Mac app that writes released firmware to a face over USB with nothing else installed. |
+| `script/` | The engine for scripts the assistant writes (Rhai), with the board behind a trait so scripts run in tests and on a desktop too. |
+| `flasher/` | LensFlash, the Mac app for a face: pairs with it on the network, shows its chats, skills and scripts, approves what the assistant wants to do on the Mac, and writes released firmware over USB with nothing else installed. |
 | `flasher-rs/` | The same flasher for Windows and Linux, in Rust with GPUI. See [`flasher-rs/README.md`](flasher-rs/README.md). |
 | `firmware/web/` | The setup page, embedded in the firmware: the live preview, background colour, Wi-Fi, OpenRouter and the wake word, with every other face setting under *More settings*. Also the wake word tuner and the data it trains against. |
 
-## Flash with the Mac app
+## LensFlash, the Mac app
+
+LensFlash finds faces on the same network by themselves (a face announces itself over Bonjour as
+`_lensface._tcp`). Press *Pair*: the face shows a four-digit code, which LensFlash shows too, and the right
+button on the face says yes. After that the app has:
+
+* **Chats**: every conversation, as it is kept on the face, and copied to the Mac so it is still there when
+  the face has dropped its oldest ones (it keeps the last 60).
+* **Mac Access**: what the assistant asked to run on this Mac. See [Your Mac](#your-mac).
+* **Skills** and **Scripts**: what the assistant was taught and wrote, to read, change, add and remove, and
+  scripts to start and stop.
+* **Firmware**: flashing over USB, as below.
+
+With *Keep running in the menu bar* on, closing the window leaves LensFlash in the menu bar, where requests
+for approval turn up; it can also open at login.
+
+### Flash with the Mac app
 
 LensFlash needs no toolchain. Connect the face with a USB-C data cable, pick a firmware version
 (it lists this repository's releases, or takes a `lensface-full.bin` file) and press *Flash Firmware*.
@@ -31,6 +48,28 @@ Build it from `flasher/LensFlash.xcodeproj` (generated from `flasher/project.yml
 publish a signed, notarized `.dmg` with `scripts/release-flasher.sh`, which builds through
 [SelfStore](https://syousif94.github.io/SelfStore/). `flasher/Tests/FlasherChecks.swift` flashes an image into
 a pretend chip; the command to run it is at the top of the file.
+
+### Your Mac
+
+Once paired, the assistant has a `mac` tool that runs shell commands on the Mac through LensFlash, so you can
+ask the face what is in a folder, what is using the processor or where a file went.
+
+* **Looking is allowed.** A command the assistant sends as read-only runs at once, inside a macOS sandbox
+  that refuses every file write, all network access, AppleScript and opening apps. So `ls`, `cat`, `grep`,
+  `find`, `awk`, `sed` and pipelines of them work, and `sed -i`, `rm`, `curl` and `open` fail, whatever the
+  command is called: the sandbox decides, not the command's name. Keys and passwords (`~/.ssh`, `~/.aws`,
+  `~/.gnupg`, the keychains, browser cookies, `~/.netrc`, the GitHub CLI's token) can't be read either, nor
+  folders you add to that list.
+* **Changing needs you.** Anything else the assistant has to ask for with a reason. LensFlash shows the
+  command and the reason, in its window, its menu bar item and a notification, and it runs only when you
+  press *Approve*. The face says it is waiting. *Deny* tells the assistant no; a request nobody answers in
+  five minutes lapses.
+* Every command, allowed or not, is in the *Mac Access* log with what it printed. A switch turns Mac access
+  off, and another asks before read-only commands too.
+
+What a read-only command prints goes to the chat model, like everything else in a chat. The face and the Mac
+talk over plain HTTP on your network, knowing each other by a token exchanged at pairing; pair on a network
+you trust.
 
 ## Flash from Windows or Linux
 
@@ -95,7 +134,8 @@ updates the face live and is saved in flash. *Download config* / *Load config* m
 | Timers / notes | | press: back |
 | Timer or reminder ringing | press: silence it | press: silence it |
 
-The menu has large buttons on pages that follow your finger; swipe sideways to turn them. The last page
+The menu has large buttons on pages that follow your finger; swipe sideways to turn them. The first page has
+*Scripts* (tap one to run it) and *History* (the last chats, to scroll through). The last page
 shows the battery level, power source and voltage (the board has no current sensor, so not the draw), and
 the Wi-Fi address. Tap *Background* to step through the background colours; the choice is saved.
 
@@ -137,8 +177,12 @@ Audio is not stored on the device.
 ### "Lens"
 
 Say **"lens"** and the face gives a short buzz and starts listening, as if the right button had been
-pressed, but hands-free: the question is sent when you stop talking for a little over a second, and after
-the answer it listens again. If you paused in the middle of a thought, the model can choose to say nothing
+pressed, but hands-free: the question is sent when you stop talking for about a second, and after
+the answer it listens again. If you go on talking before the face starts to
+speak, it drops the answer and listens again, with the new words joined to the earlier ones. The sound is
+transcribed first, beside the answer being prepared, so a door or a cough changes nothing; words confirmed
+just after the answer began to play stop it.
+If you paused in the middle of a thought, the model can also choose to say nothing
 and keep listening (its `keep_listening` tool); what you say next, including anything said while it was
 deciding, is joined to what you said before. If nothing more comes within 5 seconds it answers what it has. The
 chat ends when nobody says anything for 8 seconds, when you ask it to stop listening (the model has a
@@ -199,6 +243,42 @@ button work as before, and the buttons work in a hands-free chat too.
   until the chat is ended. A false wake starts a chat like a real one. *Teach it your voice* records up to 20 seconds from the microphone for the setup page, which anyone on the same network can open; the face buzzes and shows *Recording* for as long as it does. The city, memories, notes, timers and reminders go to the
   chat model.
 
+## Skills
+
+A skill is a set of instructions the assistant keeps for a kind of task. Describe one ("learn how to make a
+pour-over coffee and walk me through it when I ask", "when I say good night, set a timer for the laundry and
+tell me tomorrow's weather") and it works out the steps, searching the web if it needs to, and saves them with
+its `skill` tool. Only each skill's name and one-line description go with every question; the assistant reads
+the whole skill when a question calls for it. Skills are listed, edited and removed in LensFlash. One comes
+with the firmware, `scripting`, which is how the assistant knows how to write scripts.
+
+## Scripts
+
+Ask for something to see or touch ("make a counter I can tap", "a dice game", "show my Mac's processor load")
+and the assistant writes a script, checks that it compiles, saves it and runs it when you ask. Scripts are
+kept on the face: run them from the menu's *Scripts* page, by asking, or from LensFlash, where they can also
+be written and changed by hand. Hold the left button to leave a script.
+
+A script is a [Rhai](https://rhai.rs) program with the screen to itself: it draws a frame, calls `show()`
+and loops. It can read the touch screen, both buttons, the motion sensor, the microphone's level and the
+battery; draw shapes and text; buzz, play tones, speak, record and transcribe speech; switch the light and
+the screen's brightness; make web requests, ask the chat model, and run read-only commands on the paired Mac;
+keep values between runs; and read and write the I2C bus the board's chips are on. The whole list is in
+[`script/src/guide.md`](script/src/guide.md), which is also what the assistant reads.
+
+```
+let count = 0;
+loop {
+    if tap() != () || pressed("b") { count += 1; buzz(30); }
+    clear("black");
+    bold(`${count}`, 233, 220, 62, "white");
+    show();
+}
+```
+
+To try a script without a face, `cargo run -p face-sim --bin script-demo -- my.rhai out.png` runs it with
+stand-ins for the hardware and saves the frame it drew.
+
 ## HTTP API
 
 | Method | Path | Body / query |
@@ -214,6 +294,21 @@ button work as before, and the buttons work in a hands-free chat too.
 | GET | `/api/notes` | → `{reminders:[{id, text, at, missed}], notes:[{id, text}]}`; `at` is local, like `2026-12-28T17:30` |
 | POST | `/api/update` | look for a newer release and install it |
 | POST | `/api/reboot` | |
+
+For LensFlash. `POST /api/pair` with `{name, host, port, token}` asks the face to pair and returns the
+`code` it shows; `GET /api/pair` says how that stands. Everything else needs the paired Mac's token as
+`Authorization: Bearer …`:
+
+| Method | Path | Body / query |
+|---|---|---|
+| POST | `/api/mac/hello` · `/api/unpair` | `{host, port, name}`: where the Mac is now |
+| GET | `/api/chats` · `/api/chat?id=` | → `{chats:[{id, at, title, turns, bytes}]}` · `{turns:[{t, q, a, tools}]}` |
+| POST | `/api/chat/remove` | `{id}` |
+| GET | `/api/skills` · `/api/skill?name=` | → `{skills:[{name, description, builtin, bytes}]}` · `{name, description, instructions, builtin}` |
+| POST | `/api/skill` · `/api/skill/remove` | `{name, description, instructions}` · `{name}` |
+| GET | `/api/scripts` · `/api/script?name=` | → `{scripts:[{name, description, bytes}], running, error, log}` · `{name, description, code}` |
+| POST | `/api/script` | `{name, description, code}`; 400 with the mistake and its line if it doesn't compile |
+| POST | `/api/script/run` · `/stop` · `/remove` | `{name}` |
 
 ## How it renders
 
@@ -241,6 +336,7 @@ From M5Stack's docs and the StopWatch factory firmware (`m5stack/M5StopWatch-Use
 
 ```sh
 cargo test -p face-core                 # rasteriser, visemes, config parsing, incremental == full redraw
+cargo test -p lens-script               # the script engine, against a pretend board
 cargo run -p face-sim --release -- out  # PNGs of every expression/overlay/listening state
 ```
 
@@ -254,6 +350,12 @@ microphone, as if someone had spoken) for measuring on the device; release build
 
 * **Tested here**: `face-core` (unit tests, pixel-exact incremental rendering, renders match the
   browser prototype), the setup page (every flow against a mock of the API), the captive DNS responder.
+* **Tested here, not yet on a face**: everything for LensFlash, the Mac, skills and scripts (firmware 0.3.0).
+  The script engine and its drawing run against a pretend board (`cargo test -p lens-script`, `script-demo`);
+  the Bonjour answers were checked against macOS's own browser (`face-sim --bin mdns-demo` with `dns-sd`);
+  LensFlash's side (sandbox, approvals, pairing code) has checks in `flasher/Tests/ManagerChecks.swift` and a
+  stand-in face, `flasher/Tests/fake-watch.py`. The firmware's part of it compiles and has not run on a device:
+  the file volume, the pairing prompt, the script screen and the new menu pages want a first look there.
 * **Check on the device**: panel offset (`X_OFF`) if
   there's a 1-px edge; drop `pclk_hz` to 40 MHz if you see noise. Serial log prints render ms/frame
   every 10 s.

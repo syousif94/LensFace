@@ -45,7 +45,7 @@ impl DrawTarget for Ink<'_> {
     }
 }
 
-fn text_width(font: &FontRenderer, s: &str) -> i32 {
+pub(crate) fn text_width(font: &FontRenderer, s: &str) -> i32 {
     font.get_rendered_dimensions(s, Point::zero(), VerticalPosition::Baseline)
         .map(|d| d.advance.x)
         .unwrap_or(0)

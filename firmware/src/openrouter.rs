@@ -126,6 +126,42 @@ pub fn get(url: &str, key: &str) -> Result<(u16, Vec<u8>)> {
     Ok((status, read_all(&mut conn)?))
 }
 
+/// Any web request, for scripts: the status and at most `max` bytes of the reply. A `body` that isn't
+/// empty is sent as JSON.
+pub fn request(method: &str, url: &str, body: &[u8], max: usize) -> Result<(u16, Vec<u8>)> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        bail!("the address must start with http:// or https://");
+    }
+    let method = match method {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        _ => bail!("only GET and POST are supported"),
+    };
+    let mut conn = connect()?;
+    let len = body.len().to_string();
+    let mut headers = vec![("Accept", "*/*"), ("User-Agent", "LensFace")];
+    if method == Method::Post {
+        headers.extend([("Content-Type", "application/json"), ("Content-Length", len.as_str())]);
+    }
+    conn.initiate_request(method, url, &headers).map_err(|e| anyhow!("Can't reach the server ({e})"))?;
+    if method == Method::Post {
+        conn.write_all(body)?;
+    }
+    conn.initiate_response().map_err(|e| anyhow!("Can't reach the server ({e})"))?;
+    let status = conn.status();
+    let (mut reply, mut buf) = (Vec::new(), [0u8; 2048]);
+    loop {
+        let n = conn.read(&mut buf).map_err(|e| anyhow!("read: {e:?}"))?;
+        if n == 0 {
+            return Ok((status, reply));
+        }
+        if reply.len() + n > max {
+            bail!("the reply is larger than {max} bytes");
+        }
+        reply.extend_from_slice(&buf[..n]);
+    }
+}
+
 /// A request OpenRouter answered with an error.
 #[derive(Debug)]
 pub struct ApiError {
@@ -271,16 +307,19 @@ impl Session {
         tools: &Value,
         mut tick: impl FnMut(Option<&Value>) -> bool,
     ) -> Result<Option<Vec<Value>>> {
-        let body = json!({
+        let mut body = json!({
             "model": model,
             "instructions": instructions,
             "input": input,
-            "tools": tools,
             "max_tool_calls": 8,
-            "max_output_tokens": 4000,
+            // room for a script or a skill in one reply
+            "max_output_tokens": 8000,
             "reasoning": { "effort": "low" },
             "stream": true,
         });
+        if tools.as_array().is_some_and(|t| !t.is_empty()) {
+            body["tools"] = tools.clone();
+        }
         let conn = self.post("/responses", "application/json", &[&serde_json::to_vec(&body)?])?;
         // a read only returns once its buffer is full or this runs out
         set_timeout(conn, Duration::from_millis(150));

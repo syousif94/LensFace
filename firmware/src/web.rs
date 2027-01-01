@@ -16,7 +16,28 @@
 //! | GET    | `/api/notes`                | → `{reminders, notes}`                |
 //! | POST   | `/api/update`               | look for newer firmware and install it |
 //! | POST   | `/api/reboot`               |                                       |
+//!
+//! For LensFlash on the Mac. `/api/pair` starts pairing; the rest need the paired Mac's token as
+//! `Authorization: Bearer`:
+//!
+//! | Method | Path                        | Body / query                          |
+//! |--------|-----------------------------|---------------------------------------|
+//! | POST   | `/api/pair`                 | `{name, host, port, token}` → `{code}`; the face asks for the button |
+//! | GET    | `/api/pair`                 | → `{state}`: waiting, paired, declined or none |
+//! | POST   | `/api/mac/hello`            | `{host, port, name}`: where the Mac is now |
+//! | POST   | `/api/unpair`               |                                       |
+//! | GET    | `/api/chats`                | → `{chats: [{id, at, title, turns, bytes}]}` |
+//! | GET    | `/api/chat`                 | `?id=` → `{turns: [{t, q, a, tools}]}` |
+//! | POST   | `/api/chat/remove`          | `{id}`                                |
+//! | GET    | `/api/skills`               | → `{skills: [{name, description, builtin, bytes}]}` |
+//! | GET    | `/api/skill`                | `?name=` → `{name, description, instructions, builtin}` |
+//! | POST   | `/api/skill`, `/api/skill/remove` | `{name, description, instructions}`, `{name}` |
+//! | GET    | `/api/scripts`              | → `{scripts: [{name, description, bytes}], running, error, log}` |
+//! | GET    | `/api/script`               | `?name=` → `{name, description, code}` |
+//! | POST   | `/api/script`               | `{name, description, code}`; 400 with the mistake if it doesn't compile |
+//! | POST   | `/api/script/run`, `/stop`, `/remove` | `{name}`                    |
 
+use crate::library;
 use crate::net::{self, AP_IP};
 use crate::openrouter::{self, Kind};
 use crate::state::{Cmd, Shared};
@@ -57,6 +78,50 @@ fn read_body(req: &mut Req, max: usize) -> Result<Vec<u8>> {
 fn read_json<T: for<'de> Deserialize<'de>>(req: &mut Req) -> Result<T> {
     let body = read_body(req, 32 * 1024)?;
     Ok(serde_json::from_slice(&body)?)
+}
+
+/// As [`read_json`], with room for a script.
+fn read_long<T: for<'de> Deserialize<'de>>(req: &mut Req) -> Result<T> {
+    let body = read_body(req, 2 * lens_script::MAX_CODE + 4096)?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+/// `%41` and `+` as the characters they stand for.
+fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        let hex = |j: usize| b.get(j).and_then(|c| (*c as char).to_digit(16));
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 2;
+            }
+            (b'+', ..) => out.push(b' '),
+            (c, ..) => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Named {
+    name: String,
+    id: String,
+    description: String,
+    instructions: String,
+    code: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Hello {
+    name: String,
+    host: String,
+    port: u16,
+    token: String,
 }
 
 fn send_json<T: Serialize>(req: Req, status: u16, v: &T) -> Result<()> {
@@ -149,7 +214,7 @@ struct ModelsBody {
 pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttpServer<'static>> {
     let mut server = EspHttpServer::new(&Configuration {
         stack_size: 20 * 1024, // TLS + JSON parsing happen inside handlers
-        max_uri_handlers: 44,
+        max_uri_handlers: 64,
         max_open_sockets: 7,
         uri_match_wildcard: true,
         lru_purge_enable: true,
@@ -244,6 +309,9 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
                     "free_heap": free,
                     "power": crate::power::report(),
                     "wake_tuned": crate::tuned::tuned(),
+                    "id": s.id,
+                    "name": net.ap_ssid,
+                    "mac": { "paired": s.mac().is_some(), "name": s.mac().map(|m| m.name) },
                 }
             }),
         )
@@ -308,7 +376,11 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             Ok(())
         })?;
         // POST /api/debug/hear: raw 16-bit 16 kHz mono, added to what the microphone hears
+        let w = shared.clone();
         server.fn_handler("/api/debug/hear", Method::Post, move |mut req| -> Result<()> {
+            if req.uri().contains("wake") {
+                w.woken.store(true, std::sync::atomic::Ordering::Release);
+            }
             let body = read_body(&mut req, 2 * 1024 * 1024)?;
             let pcm: Vec<i16> = body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
             crate::mic::capture::say(&pcm);
@@ -463,6 +535,154 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
         });
         Ok(())
     })?;
+
+    // --- LensFlash on the Mac
+    let s = shared.clone();
+    server.fn_handler("/api/pair", Method::Post, move |mut req| -> Result<()> {
+        let h: Hello = match read_json(&mut req) {
+            Ok(h) => h,
+            Err(e) => return fail(req, 400, e),
+        };
+        match s.ask_to_pair(crate::mac::Mac { name: h.name, host: h.host, port: h.port, token: h.token }) {
+            Ok(code) => send_json(req, 200, &json!({ "ok": true, "code": code })),
+            Err(e) => fail(req, 400, e),
+        }
+    })?;
+    let s = shared.clone();
+    server.fn_handler("/api/pair", Method::Get, move |req| -> Result<()> {
+        let state = s.pairing_state(req.header("Authorization"));
+        send_json(req, 200, &json!({ "ok": true, "state": state }))
+    })?;
+
+    // Everything below is for the paired Mac only: `$body` runs once its token was shown.
+    macro_rules! for_mac {
+        ($path:expr, $method:expr, |$s:ident, $req:ident| $body:expr) => {{
+            let $s = shared.clone();
+            server.fn_handler($path, $method, move |#[allow(unused_mut)] mut $req| -> Result<()> {
+                if !$s.is_mac($req.header("Authorization")) {
+                    return fail($req, 403, "Pair this face in LensFlash first");
+                }
+                $body
+            })?;
+        }};
+    }
+    /// Answer with `{ok: true}` or the error.
+    fn told(req: Req, done: Result<impl Sized>) -> Result<()> {
+        match done {
+            Ok(_) => ok(req),
+            Err(e) => fail(req, 400, e),
+        }
+    }
+
+    for_mac!("/api/mac/hello", Method::Post, |s, req| {
+        let h: Hello = match read_json(&mut req) {
+            Ok(h) => h,
+            Err(e) => return fail(req, 400, e),
+        };
+        told(req, s.move_mac(&h.host, h.port, &h.name))
+    });
+    for_mac!("/api/unpair", Method::Post, |s, req| told(req, s.unpair()));
+
+    for_mac!("/api/chats", Method::Get, |_s, req| send_json(req, 200, &json!({ "ok": true, "chats": library::chats() })));
+    for_mac!("/api/chat", Method::Get, |_s, req| {
+        let id = query(req.uri(), "id").and_then(|v| v.parse::<i64>().ok());
+        match id.and_then(|id| library::chat(id).map(|turns| (id, turns))) {
+            Some((id, turns)) => send_json(req, 200, &json!({ "ok": true, "id": id.to_string(), "turns": turns })),
+            None => fail(req, 404, "There is no such chat"),
+        }
+    });
+    for_mac!("/api/chat/remove", Method::Post, |_s, req| {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        told(req, b.id.parse::<i64>().map_err(anyhow::Error::from).and_then(library::remove_chat))
+    });
+
+    for_mac!("/api/skills", Method::Get, |_s, req| {
+        let sizes = crate::disk::list("skills");
+        let skills: Vec<_> = library::skills()
+            .into_iter()
+            .map(|(name, description, builtin)| {
+                let bytes = sizes.iter().find(|f| f.0.strip_suffix(".json") == Some(name.as_str())).map_or(0, |f| f.1);
+                json!({ "name": name, "description": description, "builtin": builtin, "bytes": bytes })
+            })
+            .collect();
+        send_json(req, 200, &json!({ "ok": true, "skills": skills }))
+    });
+    for_mac!("/api/skill", Method::Get, |_s, req| {
+        let name = query(req.uri(), "name").map(unescape).unwrap_or_default();
+        match library::skill(&name) {
+            Ok(k) => send_json(req, 200, &json!({ "ok": true, "name": name, "description": k.description, "instructions": k.instructions, "builtin": library::built_in(&name) })),
+            Err(e) => fail(req, 404, e),
+        }
+    });
+    for_mac!("/api/skill", Method::Post, |_s, req| {
+        let b: Named = match read_long(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        told(req, library::save_skill(&b.name, &b.description, &b.instructions))
+    });
+    for_mac!("/api/skill/remove", Method::Post, |_s, req| {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        told(req, library::remove_skill(&b.name))
+    });
+
+    for_mac!("/api/scripts", Method::Get, |s, req| {
+        let sizes = crate::disk::list("scripts");
+        let scripts: Vec<_> = library::catalog()
+            .scripts
+            .into_iter()
+            .map(|(name, description)| {
+                let bytes = sizes.iter().find(|f| f.0.strip_suffix(".json") == Some(name.as_str())).map_or(0, |f| f.1);
+                json!({ "name": name, "description": description, "bytes": bytes })
+            })
+            .collect();
+        let mut v = s.script.report();
+        v["ok"] = true.into();
+        v["scripts"] = scripts.into();
+        send_json(req, 200, &v)
+    });
+    for_mac!("/api/script", Method::Get, |_s, req| {
+        let name = query(req.uri(), "name").map(unescape).unwrap_or_default();
+        match library::script(&name) {
+            Ok(k) => send_json(req, 200, &json!({ "ok": true, "name": name, "description": k.description, "code": k.code })),
+            Err(e) => fail(req, 404, e),
+        }
+    });
+    for_mac!("/api/script", Method::Post, |_s, req| {
+        let b: Named = match read_long(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        if let Err(e) = crate::script::check(&b.code) {
+            return fail(req, 400, e);
+        }
+        told(req, library::save_script(&b.name, &b.description, &b.code))
+    });
+    for_mac!("/api/script/run", Method::Post, |s, req| {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        let found = library::script(&b.name).and_then(|_| library::name_of(&b.name));
+        told(req, found.map(|name| s.script.want(&name)))
+    });
+    for_mac!("/api/script/stop", Method::Post, |s, req| {
+        s.script.stop();
+        ok(req)
+    });
+    for_mac!("/api/script/remove", Method::Post, |_s, req| {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        told(req, library::remove_script(&b.name))
+    });
 
     // Captive-portal probes from Android, iOS/macOS, Windows, Firefox — then everything else.
     for path in [

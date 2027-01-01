@@ -27,6 +27,24 @@ const SUB_LINE: f32 = 22.0;
 const REMOVE_W: f32 = 72.0;
 const TEXT_W: f32 = CARD_W - PAD - 4.0 - REMOVE_W;
 
+/// What a tap on a card does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Cards {
+    /// A cross at the right removes the row.
+    #[default]
+    Remove,
+    /// The whole card picks the row; a chevron at the right says so.
+    Pick,
+    /// Nothing: the cards are only read, and their text has the whole width.
+    Read,
+}
+
+impl Cards {
+    fn text_w(self) -> f32 {
+        if self == Cards::Read { CARD_W - 2.0 * (PAD + 4.0) } else { TEXT_W }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub key: Key,
@@ -48,6 +66,7 @@ pub struct ListUi {
     title: &'static str,
     empty: [&'static str; 2],
     big: bool,
+    kind: Cards,
     rows: Vec<Row>,
     cards: Vec<Card>,
     scroll: Scroll,
@@ -74,6 +93,17 @@ impl ListUi {
         *self = Self { title, empty, big, dirty: true, full: true, ..Self::default() };
     }
 
+    /// As [`open`](Self::open), with cards that are picked or only read.
+    pub fn open_as(&mut self, title: &'static str, empty: [&'static str; 2], kind: Cards) {
+        *self = Self { title, empty, kind, dirty: true, full: true, ..Self::default() };
+    }
+
+    /// Scroll to the last card, as for a conversation.
+    pub fn to_end(&mut self) {
+        self.scroll.y = self.min();
+        self.dirty = true;
+    }
+
     pub fn set_rows(&mut self, rows: Vec<Row>) {
         if rows == self.rows {
             return;
@@ -81,8 +111,8 @@ impl ListUi {
         let mut top = 0.0;
         self.cards.clear();
         for r in &rows {
-            let lines = if self.big { alloc::vec![r.text.clone()] } else { wrap(&row_font(), &r.text, TEXT_W) };
-            let sub = if r.sub.is_empty() { String::new() } else { fit(&sub_font(), &r.sub, TEXT_W) };
+            let lines = if self.big { alloc::vec![r.text.clone()] } else { wrap(&row_font(), &r.text, self.kind.text_w()) };
+            let sub = if r.sub.is_empty() { String::new() } else { fit(&sub_font(), &r.sub, self.kind.text_w()) };
             let body = lines.len() as f32 * if self.big { BIG_LINE } else { LINE } + if sub.is_empty() { 0.0 } else { SUB_LINE };
             let h = (body + 2.0 * PAD).max(72.0);
             self.cards.push(Card { lines, sub, top, h });
@@ -97,12 +127,17 @@ impl ListUi {
         -(end - (BOTTOM - TOP)).max(0.0)
     }
 
-    /// Scrolls, and returns the row whose remove button was tapped.
+    /// Scrolls, and returns the row whose remove button was tapped, or the row that was picked.
     pub fn on_event(&mut self, ev: Ev) -> Option<Key> {
         let min = self.min();
         self.dirty |= self.scroll.on_event(ev, min);
         let Ev::Tap { x, y } = ev else { return None };
-        if !(TOP..BOTTOM).contains(&y) || x < 233.0 + CARD_W / 2.0 - REMOVE_W {
+        let aside = match self.kind {
+            Cards::Remove => x < 233.0 + CARD_W / 2.0 - REMOVE_W,
+            Cards::Pick => false,
+            Cards::Read => true,
+        };
+        if !(TOP..BOTTOM).contains(&y) || aside {
             return None;
         }
         let y = y - TOP - self.scroll.y;
@@ -141,8 +176,18 @@ impl ListUi {
             }
             text(f, &sub, &card.sub, left + PAD + 4.0, y + SUB_LINE / 2.0, Vp::Center, Ha::Left, r.tint, 1.0);
             let (x, y) = (left + CARD_W - REMOVE_W / 2.0, top + card.h / 2.0);
-            for d in [-8.0, 8.0] {
-                ras.fill(f, &capsule((x - 8.0, y - d), (x + 8.0, y + d), 3.0), Paint::Over(DIM, 1.0));
+            match self.kind {
+                Cards::Remove => {
+                    for d in [-8.0, 8.0] {
+                        ras.fill(f, &capsule((x - 8.0, y - d), (x + 8.0, y + d), 3.0), Paint::Over(DIM, 1.0));
+                    }
+                }
+                Cards::Pick => {
+                    for d in [-9.0, 9.0] {
+                        ras.fill(f, &capsule((x - 4.0, y + d), (x + 5.0, y), 3.0), Paint::Over(DIM, 1.0));
+                    }
+                }
+                Cards::Read => {}
             }
         }
         if self.rows.is_empty() {
@@ -181,6 +226,21 @@ mod tests {
         assert_eq!(l.on_event(Ev::Tap { x: 150.0, y }), None);
         assert_eq!(l.on_event(Ev::Tap { x: 370.0, y }), Some(Key::Note(1)));
         assert_eq!(l.on_event(Ev::Tap { x: 370.0, y: 20.0 }), None);
+    }
+
+    #[test]
+    fn a_card_to_pick_takes_a_tap_anywhere_and_one_to_read_takes_none() {
+        let mut l = ListUi::new();
+        l.open_as("Scripts", ["", ""], Cards::Pick);
+        l.set_rows(rows(3));
+        let y = TOP + l.cards[1].top + 5.0;
+        assert_eq!(l.on_event(Ev::Tap { x: 150.0, y }), Some(Key::Note(1)));
+        l.open_as("History", ["", ""], Cards::Read);
+        l.set_rows(rows(12));
+        assert_eq!(l.on_event(Ev::Tap { x: 370.0, y }), None);
+        l.to_end();
+        assert_eq!(l.scroll.y, l.min());
+        assert!(l.min() < 0.0);
     }
 
     #[test]

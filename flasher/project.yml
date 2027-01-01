@@ -20,6 +20,18 @@ targets:
     sources:
       - path: Sources
       - path: Assets.xcassets
+    # The keys a build setting cannot express. Xcode adds the INFOPLIST_KEY_ settings below to them.
+    info:
+      path: Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSBonjourServices:
+          - _lensface._tcp
+        NSLocalNetworkUsageDescription: LensFlash finds your LensFace on this network, and lets it ask this Mac to run commands you allow.
+        # The watch speaks plain HTTP on the local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_NAME: LensFlash

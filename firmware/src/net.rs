@@ -238,6 +238,13 @@ pub fn spawn(wifi: Arc<Mutex<Wifi>>, shared: Arc<Shared>, sysloop: EspSystemEven
                         }
                         continue;
                     }
+                    Ok(NetCmd::SaveModels) => {
+                        let models = shared.settings.lock().unwrap().models.clone();
+                        if let Err(e) = shared.store.save_models(&models) {
+                            warn!("can't save the voice: {e}");
+                        }
+                        continue;
+                    }
                     Ok(NetCmd::Scan) => {
                         let list = scan(&wifi).unwrap_or_else(|e| {
                             warn!("scan failed: {e}");

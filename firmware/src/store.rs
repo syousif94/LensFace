@@ -34,6 +34,8 @@ pub struct Settings {
     pub zone: Option<i32>,
     /// The channel the saved network was last joined on, so the next join looks there first.
     pub channel: Option<u8>,
+    /// The Mac running LensFlash that this face is paired with.
+    pub mac: Option<crate::mac::Mac>,
 }
 
 pub struct Store {
@@ -69,6 +71,7 @@ impl Store {
             planner,
             zone: nvs.get_i32("zone").ok().flatten(),
             channel: nvs.get_u8("chan").ok().flatten(),
+            mac: blob("mac").and_then(|b| serde_json::from_slice(&b).ok()),
             ssid: Self::get_str(&nvs, "ssid"),
             pass: Self::get_str(&nvs, "pass"),
             or_key: Self::get_str(&nvs, "orkey"),
@@ -94,6 +97,17 @@ impl Store {
 
     pub fn save_planner(&self, p: &Planner) -> Result<()> {
         self.nvs.lock().unwrap().set_blob("planner", &serde_json::to_vec(p)?)?;
+        Ok(())
+    }
+
+    pub fn save_mac(&self, mac: Option<&crate::mac::Mac>) -> Result<()> {
+        let nvs = self.nvs.lock().unwrap();
+        match mac {
+            Some(m) => nvs.set_blob("mac", &serde_json::to_vec(m)?)?,
+            None => {
+                nvs.remove("mac")?;
+            }
+        }
         Ok(())
     }
 

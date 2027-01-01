@@ -29,6 +29,8 @@ final class FlasherModel: ObservableObject {
     var canFlash: Bool { !busy && selectedPort != nil && source != nil }
 
     func start() {
+        // The window can appear more than once; the scanning starts only once.
+        guard timer == nil else { return }
         scan()
         fetchReleases()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in

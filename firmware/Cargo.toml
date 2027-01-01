@@ -1,6 +1,6 @@
 [package]
 name = "lensface-fw"
-version = "0.2.5"
+version = "0.3.0"
 edition = "2021"
 description = "Lensed robot face firmware for the M5Stack StopWatch (ESP32-S3, 1.75\" 466x466 CO5300 AMOLED)"
 license = "MIT"
@@ -24,6 +24,7 @@ capture = []
 
 [dependencies]
 face-core = { path = "../face-core" }
+lens-script = { path = "../script" }
 esp-idf-svc = "0.54"
 embedded-hal = "1"
 bmi2 = "0.1.2"

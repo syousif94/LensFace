@@ -64,3 +64,7 @@ CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 
 # --- Joining Wi-Fi: lwIP otherwise probes the offered address for about a second before using it.
 CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y
+
+# --- Files (src/disk.rs): chats, skills and scripts in a FAT volume after the wake word's region.
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=64

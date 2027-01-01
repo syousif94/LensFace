@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""A pretend LensFace watch, for trying LensFlash without the hardware.
+
+Serve the watch's web API with canned chats, skills and scripts:
+
+    python3 Tests/fake-watch.py [--port 8099] [--bonjour] [--decline]
+
+In LensFlash choose "Add by Address" and give 127.0.0.1:8099 (or pass --bonjour to be found on
+the network; that uses the system's dns-sd tool). Pairing is accepted by itself two seconds
+after it is asked for, as if the watch's right button had been pressed. To pair without
+touching the window, start the app with the address:
+
+    LensFlash.app/Contents/MacOS/LensFlash -pairWith 127.0.0.1:8099
+
+Once paired, ask the Mac to run a command the way the watch's agent would:
+
+    python3 Tests/fake-watch.py --run "ls ~/Desktop"
+    python3 Tests/fake-watch.py --run "touch ~/Desktop/hello.txt" --write --reason "You asked for a file"
+
+The pairing (where the Mac listens, and the token) is kept in a small state file, so --run
+works from another terminal while the server is running, or after it has stopped.
+Only the Python standard library is used.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+WATCH_ID = "a1b2c3d4e5f6"
+VERSION = "0.9.0-fake"
+
+
+def pairing_code(token):
+    """FNV-1a (32 bit) of the token, modulo 10000: the code both ends show."""
+    value = 0x811C9DC5
+    for byte in token.encode():
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return "%04d" % (value % 10000)
+
+
+class Watch:
+    def __init__(self, state_file, decline):
+        self.state_file = state_file
+        self.decline = decline
+        self.paired = None      # {"name", "host", "port", "token"}
+        self.asking = None      # the same, plus "at"
+        self.declined = None    # the token that was turned down
+        if os.path.exists(state_file):
+            with open(state_file) as file:
+                self.paired = json.load(file).get("paired")
+        now = int(time.time())
+        self.chats = {
+            str(now - 86400): [
+                {"t": now - 86400, "q": "what's the weather like", "a": "Clear and cold, around three degrees.", "tools": ["Searching: weather"]},
+                {"t": now - 86390, "q": "and tomorrow", "a": "Light snow in the afternoon.", "tools": []},
+                {"t": now - 86300, "q": "what's on my desktop", "a": "Two folders and a screenshot.", "tools": ["mac: ls ~/Desktop"]},
+            ],
+            str(now - 3600): [
+                {"t": now - 3600, "q": "set a timer for ten minutes", "a": "Ten minutes, starting now.", "tools": ["timer: 600"]},
+            ],
+        }
+        self.skills = {
+            "timer": {"description": "Start, stop and read timers.", "instructions": "Use the timer tool.", "builtin": True},
+            "coffee": {"description": "Brew ratios for pour-over coffee.", "instructions": "Use 60 g of coffee per litre.\nBloom for 30 seconds.", "builtin": False},
+        }
+        self.scripts = {
+            "blink": {"description": "Blink the screen.", "code": "loop {\n    screen.fill(255, 255, 255);\n    sleep(500);\n    screen.fill(0, 0, 0);\n    sleep(500);\n}\n"},
+        }
+        self.running = None
+        self.error = None
+        self.log = []
+
+    def save(self):
+        with open(self.state_file, "w") as file:
+            json.dump({"paired": self.paired}, file)
+        os.chmod(self.state_file, 0o600)
+
+    def settle(self):
+        """Presses the button two seconds after a pairing was asked for."""
+        if self.asking and time.time() - self.asking["at"] >= 2:
+            asking, self.asking = self.asking, None
+            if self.decline:
+                self.declined = asking["token"]
+                print("declined the pairing")
+            else:
+                self.paired = {key: asking[key] for key in ("name", "host", "port", "token")}
+                self.save()
+                print("paired with %(name)s at %(host)s:%(port)s" % self.paired)
+
+
+class Handler(BaseHTTPRequestHandler):
+    watch = None
+
+    def log_message(self, format, *args):
+        print("  " + format % args)
+
+    def answer(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def fail(self, status, message):
+        self.answer({"ok": False, "error": message}, status)
+
+    def token(self):
+        header = self.headers.get("Authorization", "")
+        return header[7:].strip() if header.lower().startswith("bearer ") else None
+
+    def authorised(self):
+        paired = self.watch.paired
+        if paired and self.token() == paired["token"]:
+            return True
+        self.fail(401, "This Mac is not paired with the watch")
+        return False
+
+    def body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            return json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return {}
+
+    def do_GET(self):
+        watch = self.watch
+        watch.settle()
+        url = urllib.parse.urlsplit(self.path)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        if url.path == "/":
+            page = b"<h1>LensFace (pretend)</h1><p>This stands in for the watch's setup page.</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+        elif url.path == "/api/state":
+            self.answer({
+                "config": {"brightness": 80},
+                "device": {
+                    "id": WATCH_ID, "name": "LensFace (pretend)", "version": VERSION, "free_heap": 123456,
+                    "net": {"sta_ssid": "Pretend Wi-Fi", "sta_ip": "127.0.0.1", "ap": False},
+                    "has_key": True, "models": {"chat": "some/model"}, "update": {"available": False},
+                    "mac": {"paired": watch.paired is not None, "name": watch.paired["name"] if watch.paired else ""},
+                },
+            })
+        elif url.path == "/api/pair":
+            token = self.token()
+            if watch.asking and token == watch.asking["token"]:
+                state = "waiting"
+            elif watch.paired and token == watch.paired["token"]:
+                state = "paired"
+            elif token and token == watch.declined:
+                state = "declined"
+            else:
+                state = "none"
+            self.answer({"ok": True, "state": state})
+        elif not self.authorised():
+            return
+        elif url.path == "/api/chats":
+            chats = [{"id": key, "at": int(key), "title": turns[0]["q"], "turns": len(turns), "bytes": len(json.dumps(turns))}
+                     for key, turns in watch.chats.items()]
+            self.answer({"ok": True, "chats": sorted(chats, key=lambda chat: -chat["at"])})
+        elif url.path == "/api/chat":
+            turns = watch.chats.get(query.get("id", ""))
+            if turns is None:
+                return self.fail(404, "No such chat")
+            self.answer({"ok": True, "id": query["id"], "turns": turns})
+        elif url.path == "/api/skills":
+            self.answer({"ok": True, "skills": [
+                {"name": name, "description": skill["description"], "builtin": skill["builtin"], "bytes": len(skill["instructions"])}
+                for name, skill in sorted(watch.skills.items())]})
+        elif url.path == "/api/skill":
+            skill = watch.skills.get(query.get("name", ""))
+            if skill is None:
+                return self.fail(404, "No such skill")
+            self.answer(dict(skill, ok=True, name=query["name"]))
+        elif url.path == "/api/scripts":
+            if watch.running:
+                watch.log = (watch.log + ["tick %d" % int(time.time())])[-20:]
+            self.answer({"ok": True, "scripts": [
+                {"name": name, "description": script["description"], "bytes": len(script["code"])}
+                for name, script in sorted(watch.scripts.items())],
+                "running": watch.running, "error": watch.error, "log": watch.log})
+        elif url.path == "/api/script":
+            script = watch.scripts.get(query.get("name", ""))
+            if script is None:
+                return self.fail(404, "No such script")
+            self.answer(dict(script, ok=True, name=query["name"]))
+        else:
+            self.fail(404, "No such address")
+
+    def do_POST(self):
+        watch = self.watch
+        watch.settle()
+        path = urllib.parse.urlsplit(self.path).path
+        body = self.body()
+        if path == "/api/pair":
+            if not all(body.get(key) for key in ("name", "host", "port", "token")):
+                return self.fail(400, "Pairing needs a name, host, port and token")
+            watch.asking = dict(body, at=time.time())
+            code = pairing_code(body["token"])
+            print("pairing asked by %s at %s:%s; the screen shows %s" % (body["name"], body["host"], body["port"], code))
+            return self.answer({"ok": True, "code": code})
+        if not self.authorised():
+            return
+        name = str(body.get("name", ""))
+        if path == "/api/mac/hello":
+            watch.paired.update({key: body[key] for key in ("name", "host", "port") if key in body})
+            watch.save()
+            print("the Mac says it is at %(host)s:%(port)s" % watch.paired)
+        elif path == "/api/unpair":
+            watch.paired = None
+            watch.save()
+            print("unpaired")
+        elif path == "/api/chat/remove":
+            if watch.chats.pop(str(body.get("id", "")), None) is None:
+                return self.fail(404, "No such chat")
+        elif path == "/api/skill":
+            if not (0 < len(name) <= 24 and all(c.islower() and c.isalnum() and c.isascii() or c == "-" for c in name)):
+                return self.fail(400, "A skill's name is lowercase letters, digits and dashes, at most 24")
+            if watch.skills.get(name, {}).get("builtin"):
+                return self.fail(400, "Built-in skills cannot be changed")
+            watch.skills[name] = {"description": body.get("description", ""), "instructions": body.get("instructions", ""), "builtin": False}
+        elif path == "/api/skill/remove":
+            if watch.skills.get(name, {}).get("builtin"):
+                return self.fail(400, "Built-in skills cannot be removed")
+            if watch.skills.pop(name, None) is None:
+                return self.fail(404, "No such skill")
+        elif path == "/api/script":
+            code = body.get("code", "")
+            if not name:
+                return self.fail(400, "A script needs a name")
+            if code.count("{") != code.count("}"):
+                line = len(code.splitlines()) or 1
+                return self.fail(400, "Compile error: open brace is never closed (line %d, position 1)" % line)
+            watch.scripts[name] = {"description": body.get("description", ""), "code": code}
+        elif path == "/api/script/run":
+            if name not in watch.scripts:
+                return self.fail(404, "No such script")
+            watch.running, watch.error, watch.log = name, None, ["started " + name]
+        elif path == "/api/script/stop":
+            watch.running = None
+            watch.log.append("stopped")
+        elif path == "/api/script/remove":
+            if watch.scripts.pop(name, None) is None:
+                return self.fail(404, "No such script")
+            if watch.running == name:
+                watch.running = None
+        else:
+            return self.fail(404, "No such address")
+        self.answer({"ok": True})
+
+
+def ask_mac(state_file, command, write, reason, source):
+    """What the watch's agent does: ask the Mac to run a command, then wait for the answer."""
+    try:
+        with open(state_file) as file:
+            paired = json.load(file).get("paired")
+    except (OSError, ValueError):
+        paired = None
+    if not paired:
+        sys.exit("Not paired yet: run the pretend watch and pair LensFlash with it first.")
+    base = "http://%(host)s:%(port)s/v1/run" % paired
+    headers = {"Authorization": "Bearer " + paired["token"], "Content-Type": "application/json"}
+
+    def call(request):
+        try:
+            with urllib.request.urlopen(request, timeout=40) as reply:
+                return json.load(reply)
+        except urllib.error.HTTPError as error:
+            sys.exit("HTTP %d: %s" % (error.code, error.read().decode()))
+        except OSError as error:
+            sys.exit("Could not reach LensFlash at %s: %s" % (base, error))
+
+    body = json.dumps({"command": command, "write": write, "reason": reason, "source": source}).encode()
+    answer = call(urllib.request.Request(base, data=body, headers=headers))
+    print(json.dumps(answer))
+    started = time.time()
+    while answer.get("status") == "pending" and time.time() - started < 400:
+        query = urllib.parse.urlencode({"id": answer["id"], "wait": 25})
+        answer = dict(call(urllib.request.Request(base + "?" + query, headers=headers)), id=answer["id"])
+        print(json.dumps(answer))
+    if answer.get("status") == "done":
+        sys.stdout.write(answer.get("output", ""))
+        sys.exit(int(answer.get("exit", 0)) and 1)
+    sys.exit(0 if answer.get("status") == "done" else 2)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="A pretend LensFace watch for trying LensFlash.")
+    parser.add_argument("--port", type=int, default=8099)
+    parser.add_argument("--state-file", default=os.path.join(tempfile.gettempdir(), "lensface-fake-watch.json"))
+    parser.add_argument("--bonjour", action="store_true", help="advertise _lensface._tcp with dns-sd so the app finds it")
+    parser.add_argument("--decline", action="store_true", help="decline pairing instead of accepting it")
+    parser.add_argument("--pair", metavar="HOST:PORT:TOKEN", help="start already paired with a Mac at this address")
+    parser.add_argument("--run", metavar="COMMAND", help="ask the paired Mac to run a command, then exit")
+    parser.add_argument("--write", action="store_true", help="with --run: the command changes things, so it needs approval")
+    parser.add_argument("--reason", default="Trying LensFlash")
+    parser.add_argument("--source", default="chat")
+    options = parser.parse_args()
+
+    if options.run is not None:
+        ask_mac(options.state_file, options.run, options.write, options.reason, options.source)
+
+    watch = Watch(options.state_file, options.decline)
+    if options.pair:
+        host, port, token = options.pair.rsplit(":", 2)
+        watch.paired = {"name": "Mac", "host": host, "port": int(port), "token": token}
+        watch.save()
+    Handler.watch = watch
+    advert = None
+    if options.bonjour:
+        advert = subprocess.Popen(["dns-sd", "-R", "LensFace (pretend)", "_lensface._tcp", "local", str(options.port),
+                                   "id=" + WATCH_ID, "v=" + VERSION, "paired=%d" % (watch.paired is not None),
+                                   "ip=127.0.0.1", "port=%d" % options.port], stdout=subprocess.DEVNULL)
+    # One request at a time, like the watch.
+    server = HTTPServer(("0.0.0.0", options.port), Handler)
+    print("pretend watch %s on port %d; pairing is kept in %s" % (WATCH_ID, options.port, options.state_file))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if advert:
+            advert.terminate()
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
+    main()

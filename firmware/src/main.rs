@@ -6,16 +6,22 @@
 
 mod agent;
 mod board;
+mod bonjour;
+mod disk;
 mod display;
 mod dns;
+mod heap;
 mod imu;
 mod input;
+mod library;
+mod mac;
 mod mic;
 mod net;
 mod openrouter;
 mod ota;
 mod power;
 mod rtc;
+mod script;
 mod speaker;
 mod state;
 mod store;
@@ -37,7 +43,8 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sntp::{EspSntp, SntpConf};
 use face_core::clock::minute_of_day;
 use face_core::gesture::{Ev, Gesture};
-use face_core::lists::ListUi;
+use face_core::canvas::Canvas;
+use face_core::lists::{Cards, ListUi, Row};
 use face_core::pager::PagerUi;
 use face_core::menu::{next_background, Menu, MenuInfo, MenuItem};
 use face_core::planner::Due;
@@ -52,6 +59,9 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+#[global_allocator]
+static HEAP: heap::Heap = heap::Heap;
 
 const FRAME_TIME: Duration = Duration::from_millis(33); // ~30 fps cap
 const STATUS_PERIOD: Duration = Duration::from_secs(1);
@@ -75,7 +85,16 @@ enum Screen {
     Menu,
     Timers,
     Notes,
+    /// A script is drawing.
+    Script,
+    /// The saved scripts, to pick one to run.
+    Scripts,
+    /// The last chats, to read.
+    History,
 }
+
+/// A swipe this long in one direction is one, for scripts.
+const SWIPE: f32 = 60.0;
 
 /// A timer or reminder that is going off.
 struct Ring {
@@ -105,6 +124,9 @@ fn main() -> Result<()> {
     let store = store::Store::new(nvs.clone())?;
     let settings = store.load();
     let shared = Arc::new(Shared::new(store, settings));
+    // chats, skills and scripts; their names are read once the volume is up
+    disk::start();
+    library::load();
 
     // --- power rails, then the panel
     let mut i2c = I2cDriver::new(p.i2c0, p.pins.gpio47, p.pins.gpio48, &I2cConfig::new().baudrate(Hertz(100_000)))?; // PMIC's default speed; the factory firmware runs the bus at 100 kHz
@@ -161,6 +183,9 @@ fn main() -> Result<()> {
     }
     if let Err(e) = dns::spawn(net::AP_IP) {
         error!("captive DNS failed to start: {e}");
+    }
+    if let Err(e) = bonjour::spawn(shared.clone()) {
+        warn!("LensFlash won't find this face by itself: {e}");
     }
     let web = web::start(shared.clone(), wifi);
     let (free, block) = unsafe {
@@ -299,7 +324,15 @@ fn update_line(shared: &Shared, online: bool) -> String {
 
 fn menu_info(shared: &Shared, battery: &mut board::Battery<input::Bus>) -> MenuInfo {
     let n = shared.net.lock().unwrap();
+    let kept = library::catalog();
+    let count = |n: usize, one: &str, many: &str| match n {
+        0 => format!("No {many} yet"),
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
     MenuInfo {
+        scripts: count(kept.scripts.len(), "script", "scripts"),
+        history: count(kept.chats, "chat", "chats"),
         battery: battery.percent().map_or("Unknown".into(), |p| format!("{p}%")),
         power: battery.describe(),
         ip: match &n.sta_ip {
@@ -419,6 +452,12 @@ fn render_loop(
     let chime = chime();
     let mut list = ListUi::new();
     let mut pager = PagerUi::new();
+    let mut canvas = Canvas::new();
+    // what a script sees of a swipe: how far the finger has gone since it came down
+    let mut dragged = (0.0f32, 0.0f32);
+    // the names behind the cards of the script list
+    let mut script_names: Vec<String> = Vec::new();
+    let mut pairing_shown = false;
     let booted = Instant::now();
     let mut asleep = false;
     let mut frame = Frame::new(display::W, display::H); // ~650 KB, lands in PSRAM
@@ -478,6 +517,8 @@ fn render_loop(
             level = battery.percent();
         }
         let led_on = level.is_some_and(|p| p < LOW_BATTERY) && booted.elapsed().as_millis() % BLINK_EVERY < BLINK_MS;
+        // a script may have the light
+        let led_on = shared.script.outputs().led.unwrap_or(led_on);
         if led != led_on {
             led = led_on;
             if let Err(e) = board.set_led(&mut bus, led) {
@@ -510,7 +551,8 @@ fn render_loop(
                 FreeRtos::delay_ms(10);
                 held(&buttons)
             };
-            if !press && ring.is_none() && sleep_asked != Some(false) {
+            let wanted = shared.script.wanted() || shared.pairing_asked().is_some();
+            if !press && ring.is_none() && sleep_asked != Some(false) && !wanted {
                 // Wait for a button, or for the next look at the timers and the battery light. The chip
                 // dozes meanwhile.
                 let phase = booted.elapsed().as_millis() % BLINK_EVERY;
@@ -536,7 +578,7 @@ fn render_loop(
             last = Instant::now();
             continue;
         }
-        if sleep_asked == Some(true) && !voice.busy() && ring.is_none() {
+        if sleep_asked == Some(true) && !voice.busy() && ring.is_none() && !shared.script.active() {
             asleep = true;
             board_parts!().sleep();
             continue;
@@ -574,6 +616,101 @@ fn render_loop(
                 i.gaze.facing_user();
             }
         }
+        // --- scripts: one that was asked for starts once no chat is on, and has the screen while it runs
+        if !voice.busy() && ring.is_none() {
+            if let Some(name) = shared.script.take_wanted() {
+                if let Err(e) = script::launch(&shared, &voice.speaker, &name) {
+                    warn!("script {name}: {e}");
+                    face.notify("Can't run the script", &e.to_string(), 4.0);
+                }
+            }
+        }
+        let scripting = shared.script.active();
+        if scripting && ring.is_none() && screen != Screen::Script {
+            screen = Screen::Script;
+            canvas.invalidate();
+            dragged = (0.0, 0.0);
+        } else if !scripting && screen == Screen::Script {
+            screen = Screen::Face;
+            face.invalidate();
+            if let Some(why) = shared.script.take_error() {
+                face.notify("The script stopped", &why, 6.0);
+            }
+        }
+        let wants = shared.script.outputs();
+        if screen == Screen::Script {
+            let swipe = match ev {
+                Ev::Drag { dx, dy, .. } => {
+                    dragged = (dragged.0 + dx, dragged.1 + dy);
+                    None
+                }
+                Ev::Release { .. } => {
+                    let (dx, dy) = std::mem::take(&mut dragged);
+                    if dx.abs().max(dy.abs()) < SWIPE {
+                        None
+                    } else if dx.abs() > dy.abs() {
+                        Some(if dx < 0.0 { "left" } else { "right" })
+                    } else {
+                        Some(if dy < 0.0 { "up" } else { "down" })
+                    }
+                }
+                _ => None,
+            };
+            if bev == BtnEv::HoldA {
+                shared.script.stop();
+            }
+            shared.script.feed(script::Inputs {
+                touch: (tp.down, tp.x as f32, tp.y as f32),
+                tap: if let Ev::Tap { x, y } = ev { Some((x, y)) } else { None },
+                swipe,
+                held: buttons.as_ref().map(|b| b.state()).unwrap_or_default(),
+                click: match bev {
+                    BtnEv::ClickA => Some(lens_script::Button::A),
+                    BtnEv::ClickB => Some(lens_script::Button::B),
+                    _ => None,
+                },
+                tilt: [angles.pitch, angles.yaw, angles.roll],
+                battery: level,
+                mic: mic.as_ref().map_or(-96.0, |m| m.lock().unwrap().db),
+            });
+            for job in shared.script.take_bus() {
+                use embedded_hal::i2c::I2c;
+                let mut read = vec![0u8; job.read];
+                let done = if job.read == 0 { bus.write(job.addr, &job.write) } else { bus.write_read(job.addr, &job.write, &mut read) };
+                shared.script.bus_done(&job, done.map(|()| read).map_err(|e| format!("I2C: {e:?}")));
+            }
+        }
+
+        // --- a Mac asks to pair: the right button says yes
+        match shared.pairing_asked() {
+            Some((name, code)) if !voice.busy() && ring.is_none() && !scripting => {
+                if screen != Screen::Face {
+                    screen = Screen::Face;
+                    face.invalidate();
+                }
+                pairing_shown = true;
+                face.alert(&format!("Pair with {name}?"), &format!("Code {code}. Right button: yes"));
+                if matches!(bev, BtnEv::ClickA | BtnEv::ClickB | BtnEv::HoldA) {
+                    let yes = bev == BtnEv::ClickB;
+                    match shared.answer_pairing(yes) {
+                        Ok(()) if yes => face.notify("Paired", &name, 3.0),
+                        Ok(()) => face.set_overlay(Overlay::None),
+                        Err(e) => face.notify("Can't pair", &e.to_string(), 4.0),
+                    }
+                    pairing_shown = false;
+                    // this press only answers
+                    (bev, ev) = (BtnEv::None, Ev::None);
+                }
+            }
+            Some(_) => {}
+            None if pairing_shown => {
+                // nobody answered in time
+                pairing_shown = false;
+                face.set_overlay(Overlay::None);
+            }
+            None => {}
+        }
+
         // "lens" starts a chat as the right button does; said during one, `voice` has dealt with it
         if shared.woken.swap(false, Ordering::AcqRel) && screen == Screen::Face && !voice.busy() && ring.is_none() && !shared.updating.load(Ordering::Acquire) {
             match voice.ready() {
@@ -585,7 +722,7 @@ fn render_loop(
         if shared.buzz.swap(false, Ordering::AcqRel) {
             nudge = Some(Instant::now());
         }
-        let mut buzz = nudge.is_some_and(|at| at.elapsed() < NUDGE);
+        let mut buzz = nudge.is_some_and(|at| at.elapsed() < NUDGE) || wants.buzz;
         if !buzz {
             nudge = None;
         }
@@ -719,6 +856,26 @@ fn render_loop(
                     face.invalidate();
                 }
                 match item {
+                    Some(MenuItem::Scripts) => {
+                        let kept = library::catalog().scripts;
+                        list.open_as("Scripts", ["No scripts yet.", "Ask me to make one."], Cards::Pick);
+                        list.set_rows(kept.iter().enumerate().map(|(i, (name, what))| Row { key: face_core::planner::Key::Note(i as u32), text: name.clone(), sub: what.clone(), tint: Rgb(142, 142, 147) }).collect());
+                        script_names = kept.into_iter().map(|s| s.0).collect();
+                        screen = Screen::Scripts;
+                    }
+                    Some(MenuItem::History) => {
+                        let mut rows = Vec::new();
+                        for t in library::recent(12) {
+                            let key = face_core::planner::Key::Note(rows.len() as u32);
+                            rows.push(Row { key, text: t.q, sub: "You".into(), tint: Rgb(10, 132, 255) });
+                            let did = if t.tools.is_empty() { "Lens".to_string() } else { format!("Lens - {}", t.tools.join(", ")) };
+                            rows.push(Row { key: face_core::planner::Key::Note(rows.len() as u32), text: t.a, sub: did, tint: Rgb(142, 142, 147) });
+                        }
+                        list.open_as("History", ["No chats yet.", "Press the right button to talk."], Cards::Read);
+                        list.set_rows(rows);
+                        list.to_end();
+                        screen = Screen::History;
+                    }
                     Some(MenuItem::Wifi) => {
                         wifi_from_menu = true;
                         screen = Screen::Wifi;
@@ -768,6 +925,20 @@ fn render_loop(
                     face.invalidate();
                 }
             }
+            Screen::Scripts | Screen::History => {
+                let picked = list.on_event(ev);
+                if let Some(name) = picked.and_then(|k| if let face_core::planner::Key::Note(i) = k { script_names.get(i as usize) } else { None }).filter(|_| screen == Screen::Scripts) {
+                    shared.script.want(name);
+                    screen = Screen::Face;
+                    face.invalidate();
+                } else if matches!(bev, BtnEv::ClickA | BtnEv::HoldA) {
+                    menu.set_info(menu_info(&shared, &mut battery));
+                    menu.refresh(hud_on, face.cfg.palette().bg);
+                    screen = Screen::Menu;
+                }
+            }
+            // the script has the touch screen and the buttons
+            Screen::Script => {}
             Screen::Face if matches!(ev, Ev::Tap { x, y } if face.timer_hit(x, y)) => {
                 list.open("Timers", ["No timers running.", ""], true);
                 screen = Screen::Timers;
@@ -825,6 +996,19 @@ fn render_loop(
                 pager.update(dt);
                 pager.render(&mut frame, &mut ui_raster)
             }
+            Screen::Scripts | Screen::History => {
+                list.update(dt);
+                list.render(&mut frame, &mut ui_raster)
+            }
+            Screen::Script => match shared.script.take_frame() {
+                Some(shapes) => {
+                    let rows = canvas.render(&shapes, &mut frame, &mut ui_raster);
+                    // the script goes on to its next frame while this one is sent
+                    shared.script.shown();
+                    rows
+                }
+                None => None,
+            },
             Screen::Face => {
                 face.update(dt, angles);
                 face.render(&mut frame)
@@ -843,7 +1027,7 @@ fn render_loop(
         parts[2] += t3 - t2;
         hud.frame(t2 - t1, t3 - t2);
         // panel starts dark; brightness follows the config once the first frame is on screen
-        let _ = display.set_brightness((face.cfg.brightness * 255.0) as u8);
+        let _ = display.set_brightness((wants.brightness.filter(|_| screen == Screen::Script).unwrap_or(face.cfg.brightness) * 255.0) as u8);
 
         // frame pacing; always yield at least one tick
         let el = start.elapsed();

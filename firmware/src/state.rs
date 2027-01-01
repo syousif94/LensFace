@@ -37,6 +37,8 @@ pub enum NetCmd {
     SavePlanner,
     /// The same for the time zone.
     SaveZone,
+    /// The same for the chosen models, once a voice was picked for a speech model saved without one.
+    SaveModels,
     /// The link to the saved network dropped or a join failed (from the Wi-Fi driver).
     Dropped,
     /// The saved network gave the face an address.
@@ -82,6 +84,17 @@ pub struct Shared {
     /// The screen is asleep, so everything that can be is switched off (see `power.rs`).
     pub asleep: AtomicBool,
     pub update: Mutex<crate::ota::Update>,
+    /// The chip's address as twelve hex digits: what LensFlash knows this face by.
+    pub id: String,
+    /// A Mac that asked to pair and waits for the button.
+    pub pairing: Mutex<Option<crate::mac::Pairing>>,
+    pub script: crate::script::Runtime,
+}
+
+fn chip_id() -> String {
+    let mut mac = [0u8; 6];
+    unsafe { esp_idf_svc::sys::esp_efuse_mac_get_default(mac.as_mut_ptr()) };
+    mac.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Shared {
@@ -105,6 +118,9 @@ impl Shared {
             buzz: AtomicBool::new(false),
             asleep: AtomicBool::new(false),
             update: Mutex::new(Default::default()),
+            id: chip_id(),
+            pairing: Mutex::new(None),
+            script: Default::default(),
         }
     }
 

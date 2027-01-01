@@ -10,6 +10,7 @@
 //! which keeps the uploads short.
 
 use crate::agent::{self, Place};
+use crate::library::{self, Turn};
 use crate::mic::RATE;
 use crate::openrouter::{self, ApiError, Session};
 use crate::rtc::now;
@@ -35,11 +36,14 @@ const CUT_MAX: usize = SEC * 12;
 /// Audio held while a request is in flight; more is dropped.
 const INBOX: usize = SEC * 15;
 /// Requests per question, each of which may call tools.
-const ROUNDS: usize = 6;
+const ROUNDS: usize = 12;
 /// Messages of the current chat sent along with each question.
 const HISTORY: usize = 24;
 /// Hands-free: the pause that ends a question, in seconds, and how long to wait for one to begin.
-const PAUSE: f32 = 1.2;
+const PAUSE: f32 = 0.8;
+/// Hands-free: this long after the last word, what was said is transcribed without waiting for more,
+/// so the text is there by the time the pause is long enough.
+const SETTLED: f32 = 0.3;
 const WAIT: Duration = Duration::from_secs(8);
 /// How long to wait for the rest of a thought the model took for unfinished before answering what there is.
 const REST_OF_IT: Duration = Duration::from_secs(5);
@@ -47,6 +51,11 @@ const REST_OF_IT: Duration = Duration::from_secs(5);
 /// after a chat starts, and after an interruption, which the buzz follows a frame later.
 const BUZZ_NEW: Duration = Duration::from_millis(250);
 const BUZZ_CUT: Duration = Duration::from_millis(400);
+/// Sound that might be more of the question is transcribed this long after it is noticed, and again
+/// after a wait if no words came out of it, before it is put down to noise.
+const CONFIRM_AFTER: Duration = Duration::from_millis(300);
+const CONFIRM_AGAIN: Duration = Duration::from_millis(400);
+const CONFIRM_TRIES: usize = 2;
 const LOCATE_EVERY: Duration = Duration::from_secs(6 * 3600);
 const LOCATE_RETRY: Duration = Duration::from_secs(300);
 
@@ -68,6 +77,12 @@ struct Inbox {
     held: Vec<u8>,
     /// Nothing is kept before this moment (the buzz).
     deaf_until: Option<Instant>,
+    /// Hands-free, listens for more speech between the pause that ended the question and the answer.
+    voiced: Option<Talk>,
+    /// Something as loud as speech was heard there, at this moment; `Voice::confirm` looks for words in it.
+    suspect: Option<Instant>,
+    /// It had words in it: the answer is dropped and the question goes on.
+    resumed: bool,
 }
 
 /// What follows the model's turn: listening for the next question, the end of the chat, or listening
@@ -94,7 +109,10 @@ pub struct Voice {
 pub fn start(shared: Arc<Shared>, speaker: Speaker) -> Result<Voice> {
     let voice = Voice { inbox: Default::default(), shared, speaker, room: Default::default() };
     let v = voice.clone();
-    crate::spawn_psram("voice", 24 * 1024, move || v.run())?;
+    // room for the tools that talk to the Mac and the files
+    crate::spawn_psram("voice", 40 * 1024, move || v.run())?;
+    let v = voice.clone();
+    crate::spawn_psram("confirm", 24 * 1024, move || v.confirm())?;
     Ok(voice)
 }
 
@@ -198,13 +216,35 @@ impl Voice {
         if b.busy && !b.ended && b.pcm.len() < INBOX {
             b.pcm.extend(pcm);
             self.inbox.1.notify_all();
-        } else if b.busy && b.ended && b.hands_free && !self.speaker.playing() && b.held.len() < INBOX / 2 {
-            b.held.extend(pcm);
+        } else if b.busy && b.ended && b.hands_free && b.held.len() < INBOX / 2 {
+            let playing = self.speaker.playing();
+            let noticed = b.suspect.is_some() || b.resumed;
+            if !playing && !noticed {
+                if b.voiced.as_mut().is_some_and(|t| {
+                    t.feed(&pcm);
+                    t.heard()
+                }) {
+                    // loud enough for speech; whether it is speech is for `confirm` to find out
+                    b.suspect = Some(Instant::now());
+                    self.inbox.1.notify_all();
+                } else if b.held.len() > 2 * SEC {
+                    // silence so far; a second of it is lead-in enough
+                    let cut = b.held.len() - SEC;
+                    b.held.drain(..cut);
+                }
+            }
+            // once something was noticed, what follows is kept even while the answer plays
+            if !playing || noticed {
+                b.held.extend(pcm);
+            }
         }
     }
 
     fn hear(&self, b: &mut Inbox) {
         b.ended = false;
+        b.resumed = false;
+        b.suspect = None;
+        b.voiced = None;
         b.pcm = Vec::with_capacity(INBOX + 4096);
         let held = std::mem::take(&mut b.held);
         if b.unfinished {
@@ -220,6 +260,9 @@ impl Voice {
     fn think(&self, b: &mut Inbox) {
         b.ended = true;
         b.held.clear();
+        b.resumed = false;
+        b.suspect = None;
+        b.voiced = b.hands_free.then(|| self.room_talk());
         self.shared.push(Cmd::Listen(false));
         self.shared.push(Cmd::Working(Some(String::new())));
         self.shared.push(Cmd::Expr("thinking".into()));
@@ -253,16 +296,122 @@ impl Voice {
         live
     }
 
+    /// Speech as far as the room's own level goes, with a margin over its quietest moments.
+    fn room_talk(&self) -> Talk {
+        Talk::in_room(self.room.lock().unwrap().floor() + 4.0)
+    }
+
+    /// Runs beside the chat, with a connection of its own. Sound heard between the pause that ended a
+    /// question and the answer may be the speaker going on, or a door. It is transcribed here while the
+    /// answer is still being prepared: words drop the answer, even one that has begun to play, and the
+    /// question goes on; anything else is forgotten and costs nothing.
+    fn confirm(&self) {
+        enum Job {
+            Warm,
+            Rest,
+            Check(u32, Instant),
+        }
+        let mut api: Option<Session> = None;
+        loop {
+            let job = {
+                let mut b = self.lock();
+                loop {
+                    let chat = b.busy && b.hands_free;
+                    match b.suspect {
+                        Some(since) if chat => break Job::Check(b.turn, since),
+                        _ if chat && api.is_none() => break Job::Warm,
+                        _ if !chat && api.is_some() => break Job::Rest,
+                        _ => b = self.inbox.1.wait(b).unwrap(),
+                    }
+                }
+            };
+            let (key, stt) = {
+                let s = self.shared.settings.lock().unwrap();
+                (s.or_key.clone(), if s.models.stt.is_empty() { openrouter::DEFAULT_STT.to_string() } else { s.models.stt.clone() })
+            };
+            match job {
+                Job::Rest => api = None,
+                Job::Warm => {
+                    let mut session = Session::new(&key);
+                    if let Err(e) = session.warm() {
+                        warn!("voice: can't connect ahead to confirm speech: {e}");
+                    }
+                    api = Some(session);
+                }
+                Job::Check(turn, since) => {
+                    let words = self.has_words(turn, since, api.get_or_insert_with(|| Session::new(&key)), &stt);
+                    let mut b = self.lock();
+                    if b.turn != turn || b.suspect.is_none() || !b.ended {
+                        continue;
+                    }
+                    b.suspect = None;
+                    let playing = self.speaker.playing();
+                    info!("voice: sound after the question {}", if words { "was more of it" } else { "had no words in it" });
+                    if words {
+                        b.resumed = true;
+                        if playing {
+                            self.speaker.stop();
+                        }
+                        self.shared.push(Cmd::Working(None));
+                        self.shared.push(Cmd::Listen(true));
+                    } else {
+                        let keep = b.held.len().min(SEC);
+                        let cut = b.held.len() - keep;
+                        b.held.drain(..cut);
+                        b.voiced = (!playing).then(|| self.room_talk());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the sound noticed at `since` transcribes to words.
+    fn has_words(&self, turn: u32, since: Instant, api: &mut Session, stt: &str) -> bool {
+        std::thread::sleep((since + CONFIRM_AFTER).saturating_duration_since(Instant::now()));
+        for tries in 1..=CONFIRM_TRIES {
+            let pcm = {
+                let b = self.lock();
+                if b.turn != turn || b.suspect.is_none() {
+                    return false;
+                }
+                b.held.clone()
+            };
+            match api.transcribe(stt, &pcm) {
+                Ok(t) if t.chars().any(char::is_alphanumeric) => return true,
+                Ok(_) if tries < CONFIRM_TRIES => std::thread::sleep(CONFIRM_AGAIN),
+                Ok(_) => {}
+                Err(e) => {
+                    warn!("voice: can't confirm speech: {e}");
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether more was said since the question was taken for complete. Then the next words are
+    /// joined to it, as when the model asks for the rest of a thought.
+    fn resumed(&self, turn: u32) -> bool {
+        let mut b = self.lock();
+        let resumed = b.turn == turn && b.resumed;
+        b.unfinished |= resumed;
+        resumed
+    }
+
     fn run(&self) {
         let mut turn = 0;
         let mut history = Vec::new();
         let mut located = None;
+        // the chat's name in the history: when it began
+        let mut began = 0;
+        let booted = Instant::now();
         loop {
             if self.idle(&mut turn, &mut located) {
                 history.clear();
+                began = now().unwrap_or(booted.elapsed().as_secs() as i64);
             }
             let place = located.as_ref().and_then(|l: &(String, Instant, Option<Place>)| l.2.as_ref());
-            self.chat(turn, &mut history, place);
+            self.chat(turn, began, &mut history, place);
         }
     }
 
@@ -305,7 +454,7 @@ impl Voice {
     }
 
     /// Question after question until a button cuts in.
-    fn chat(&self, turn: u32, history: &mut Vec<Value>, place: Option<&Place>) {
+    fn chat(&self, turn: u32, began: i64, history: &mut Vec<Value>, place: Option<&Place>) {
         let (key, models) = {
             let s = self.shared.settings.lock().unwrap();
             (s.or_key.clone(), s.models.clone())
@@ -315,7 +464,7 @@ impl Voice {
             warn!("voice: can't connect ahead: {e}");
         }
         loop {
-            match self.exchange(turn, &mut api, &key, &models, history, place) {
+            match self.exchange(turn, began, &mut api, &key, &models, history, place) {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(e) => {
@@ -342,7 +491,8 @@ impl Voice {
     }
 
     /// One question and its answer. False if a button cut it short.
-    fn exchange(&self, turn: u32, api: &mut Session, key: &str, m: &Models, history: &mut Vec<Value>, place: Option<&Place>) -> Result<bool> {
+    #[allow(clippy::too_many_arguments)]
+    fn exchange(&self, turn: u32, began: i64, api: &mut Session, key: &str, m: &Models, history: &mut Vec<Value>, place: Option<&Place>) -> Result<bool> {
         let or = |id: &str, default: &str| if id.is_empty() { default } else { id }.to_string();
         // the last words were half a thought: these are joined to them
         let pending = std::mem::take(&mut self.lock().unfinished) && history.last().is_some_and(|h| h["role"] == "user");
@@ -381,9 +531,13 @@ impl Voice {
         // the rest of a thought can be waited for hands-free, where a pause ends the turn, and only if
         // there was something new to wait on
         let more = hands_free && !empty;
-        let (reply, then) = match self.answer(turn, api, &or(&m.chat, openrouter::DEFAULT_CHAT), history, place, more) {
+        if self.resumed(turn) {
+            return Ok(true);
+        }
+        let mut did = Vec::new();
+        let (reply, then) = match self.answer(turn, api, &or(&m.chat, openrouter::DEFAULT_CHAT), history, place, more, &mut did) {
             Ok(Some(r)) => r,
-            Ok(None) => return Ok(false),
+            Ok(None) => return Ok(self.resumed(turn)),
             Err(e) => {
                 history.pop();
                 return Err(e);
@@ -399,26 +553,37 @@ impl Voice {
             self.end(turn);
             return Ok(false);
         }
+        let asked_for = history.last().and_then(|h| h["content"].as_str()).unwrap_or_default().to_string();
+        library::log(began, &Turn { t: now().unwrap_or(0), q: asked_for, a: reply.clone(), tools: did });
         history.push(json!({ "role": "assistant", "content": reply }));
         history.drain(..history.len().saturating_sub(HISTORY));
 
+        // `m` is as old as the chat; a voice found for an earlier answer is in the settings
+        let chosen = Some(self.shared.settings.lock().unwrap().models.clone()).filter(|now| now.tts == m.tts).map_or(m.voice.clone(), |now| now.voice);
         let voice = if m.tts.is_empty() {
             openrouter::DEFAULT_VOICE.to_string()
-        } else if m.voice.is_empty() {
+        } else if chosen.is_empty() {
             self.first_voice(key, &m.tts)
         } else {
-            m.voice.clone()
+            chosen
         };
         let mut resampler = None;
         let mut out = Vec::new();
         let spoken = api.speak(&or(&m.tts, openrouter::DEFAULT_TTS), &voice, &reply, |rate, pcm| {
             if resampler.is_none() {
                 info!("voice: speaking after {} ms ({rate} Hz)", asked.elapsed().as_millis());
-                let live = self.if_live(turn, |_| {
-                    self.speaker.begin();
-                    self.settle();
+                let mut go = false;
+                self.if_live(turn, |b| {
+                    go = !b.resumed;
+                    if go {
+                        // from here on no new sound is noticed: the face would hear itself. One noticed
+                        // already can still turn out to be speech and stop the answer.
+                        b.voiced = None;
+                        self.speaker.begin();
+                        self.settle();
+                    }
                 });
-                if !live {
+                if !go {
                     return false;
                 }
             }
@@ -431,6 +596,11 @@ impl Voice {
         });
         self.speaker.finish();
         self.speaker.wait();
+        if self.resumed(turn) {
+            // this reply wasn't heard, or not to its end; the question it answered isn't finished
+            history.pop();
+            return Ok(true);
+        }
         spoken?;
         if stop {
             self.end(turn);
@@ -440,8 +610,9 @@ impl Voice {
 
     /// Run the model and its tools until it has a reply to speak, and whether it wants the chat to end
     /// after that (then the reply may be empty). `None` if a button cut it short.
-    fn answer(&self, turn: u32, api: &mut Session, model: &str, history: &[Value], place: Option<&Place>, more: bool) -> Result<Option<(String, Then)>> {
-        let mut tools = agent::tools(place);
+    #[allow(clippy::too_many_arguments)]
+    fn answer(&self, turn: u32, api: &mut Session, model: &str, history: &[Value], place: Option<&Place>, more: bool, did: &mut Vec<String>) -> Result<Option<(String, Then)>> {
+        let mut tools = agent::tools(place, self.shared.mac().is_some());
         if let Some(list) = tools.as_array_mut().filter(|_| !more) {
             list.retain(|t| t["name"] != "keep_listening");
         }
@@ -452,13 +623,21 @@ impl Voice {
                 let s = self.shared.settings.lock().unwrap();
                 (s.memories.clone(), s.planner.clone(), s.zone)
             };
-            let items = api.respond(model, &agent::instructions(&memories, &planner, zone, place), &input, &tools, |item| {
+            let mac = self.shared.mac().map(|m| m.name);
+            let items = api.respond(model, &agent::instructions(&memories, &planner, zone, place, mac.as_deref()), &input, &tools, |item| {
                 let doing = item.and_then(agent::activity);
-                self.if_live(turn, |_| {
-                    if doing.is_some() {
-                        self.shared.push(Cmd::Working(doing));
+                let mut go = false;
+                self.if_live(turn, |b| {
+                    go = !b.resumed;
+                    if go && doing.is_some() {
+                        self.shared.push(Cmd::Working(doing.clone()));
                     }
-                })
+                });
+                // for the history: each thing once, though it is reported as it starts and as it ends
+                if let Some(d) = doing.filter(|d| go && !d.is_empty() && did.last() != Some(d) && did.len() < 24) {
+                    did.push(d);
+                }
+                go
             })?;
             let Some(items) = items else { return Ok(None) };
             let calls: Vec<Value> = items.iter().filter(|i| i["type"] == "function_call").cloned().collect();
@@ -480,7 +659,9 @@ impl Voice {
                     stop = true;
                     "You will stop listening after this reply.".to_string()
                 } else {
-                    self.call(&c)
+                    let (output, ends) = self.call(turn, &c);
+                    stop |= ends;
+                    output
                 };
                 input.push(json!({ "type": "function_call_output", "call_id": c["call_id"], "output": output }));
             }
@@ -488,9 +669,65 @@ impl Voice {
         bail!("Gave up after too many steps")
     }
 
-    /// Carry out a tool call and return the result for the model.
-    fn call(&self, call: &Value) -> String {
+    /// Carry out a tool call and return the result for the model, and whether the chat ends after
+    /// this reply.
+    fn call(&self, turn: u32, call: &Value) -> (String, bool) {
         let args: Value = call["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+        let get = |k: &str| args[k].as_str().unwrap_or("");
+        let told = |r: Result<String>| r.unwrap_or_else(|e| format!("error: {e}"));
+        match call["name"].as_str() {
+            Some("mac") => {
+                let waiting = || {
+                    self.if_live(turn, |_| self.shared.push(Cmd::Working(Some("Waiting for you to approve it on the Mac".into()))));
+                };
+                let write = args["write"].as_bool().unwrap_or(false);
+                (told(crate::mac::run(&self.shared, get("command"), write, get("reason"), "chat", waiting, || self.if_live(turn, |_| {}))), false)
+            }
+            Some("skill") => (told(self.skill(get("action"), get("name"), get("description"), get("instructions"))), false),
+            Some("script") => {
+                let run = get("action") == "run";
+                let done = self.script(get("action"), get("name"), get("description"), get("code"));
+                let ends = run && done.is_ok();
+                (told(done), ends)
+            }
+            _ => (self.plan(call, &args), false),
+        }
+    }
+
+    fn skill(&self, action: &str, name: &str, description: &str, instructions: &str) -> Result<String> {
+        match action {
+            "read" => library::skill(name).map(|s| s.instructions),
+            "save" => library::save_skill(name, description, instructions).map(|name| format!("Saved the skill {name}.")),
+            "remove" => library::remove_skill(name).map(|()| "Removed.".to_string()),
+            _ => bail!("action must be read, save or remove"),
+        }
+    }
+
+    fn script(&self, action: &str, name: &str, description: &str, code: &str) -> Result<String> {
+        match action {
+            "read" => library::script(name).map(|s| s.code),
+            "save" => {
+                if let Err(e) = crate::script::check(code) {
+                    bail!("the script has a mistake, so it wasn't saved: {e}");
+                }
+                library::save_script(name, description, code).map(|name| format!("Saved the script {name}. It runs when asked to."))
+            }
+            "run" => {
+                library::script(name)?;
+                self.shared.script.want(&library::name_of(name)?);
+                Ok("It starts as soon as this conversation ends, which is after this reply: say so in a few words.".into())
+            }
+            "stop" => {
+                self.shared.script.stop();
+                Ok("Stopped.".into())
+            }
+            "remove" => library::remove_script(name).map(|()| "Removed.".to_string()),
+            _ => bail!("action must be read, save, run, stop or remove"),
+        }
+    }
+
+    /// The tools that change what is kept in the settings: memories, notes, timers and reminders.
+    fn plan(&self, call: &Value, args: &Value) -> String {
         let id = args["id"].as_u64().map(|id| id as u32);
         let get = |k: &str| args[k].as_str().unwrap_or("");
         let (action, text) = (get("action"), get("text"));
@@ -521,8 +758,10 @@ impl Voice {
     fn first_voice(&self, key: &str, tts: &str) -> String {
         let voice = openrouter::voices(key, tts).unwrap_or_default().into_iter().next().unwrap_or_default();
         let mut s = self.shared.settings.lock().unwrap();
-        if s.models.tts == tts && s.models.voice.is_empty() {
+        if s.models.tts == tts && s.models.voice.is_empty() && !voice.is_empty() {
             s.models.voice = voice.clone();
+            // kept in flash, or the first chat after every restart would look it up again
+            self.shared.net_cmd(NetCmd::SaveModels);
         }
         voice
     }
@@ -532,7 +771,7 @@ impl Voice {
         let mut seg: Vec<u8> = Vec::with_capacity(CUT_MAX);
         // Hands-free, a pause ends the question and silence ends the chat, so room noise must not pass
         // for speech: start from the room's own level, with a margin over its quietest moments.
-        let mut talk = if self.lock().hands_free { Talk::in_room(self.room.lock().unwrap().floor() + 4.0) } else { Talk::default() };
+        let mut talk = if self.lock().hands_free { self.room_talk() } else { Talk::default() };
         let (mut done, mut part) = (String::new(), String::new());
         // positions in `seg`: heard by `talk`, covered by `part`, and where to transcribe next
         let (mut fed, mut seen, mut want) = (0, 0, STEP);
@@ -543,7 +782,8 @@ impl Voice {
             };
             talk.feed(&seg[fed..]);
             fed = seg.len();
-            if !ended && self.lock().hands_free {
+            let hands_free = self.lock().hands_free;
+            if !ended && hands_free {
                 if pending && !talk.heard() && began.elapsed() >= REST_OF_IT {
                     // the thought was finished after all: answer it
                     return Ok(self.if_live(turn, |b| self.think(b)).then(String::new));
@@ -576,7 +816,8 @@ impl Voice {
             if ended && !unheard {
                 return Ok(Some(format!("{done} {part}").trim().to_string()));
             }
-            if !ended && (!unheard || seg.len() < want) {
+            let settled = hands_free && talk.quiet_secs() >= SETTLED;
+            if !ended && (!unheard || (seg.len() < want && !settled)) {
                 continue;
             }
             let limit = if ended { seg.len().min(voiced + SEC / 2) } else { seg.len() };

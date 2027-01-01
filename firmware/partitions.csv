@@ -8,3 +8,6 @@ ota_0,    app,  ota_0,   0x20000,  0x600000
 ota_1,    app,  ota_1,   0x620000, 0x600000
 # The wake word tuned to its owner (src/tuned.rs, which goes by this address).
 wake,     data, undefined, 0xc20000, 0x10000
+# Chats, skills and scripts (src/disk.rs). A face updated over Wi-Fi from a firmware whose table lacked
+# it gets the same region by address.
+files,    data, fat,     0xc30000, 0x3d0000

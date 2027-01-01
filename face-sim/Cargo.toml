@@ -8,5 +8,8 @@ default-run = "face-sim"
 
 [dependencies]
 face-core = { path = "../face-core" }
+lens-script = { path = "../script" }
 png = "0.17"
 serde_json = "1"
+# bin/mdns-demo only: a socket that shares port 5353 with the Mac's own responder
+socket2 = { version = "0.5", features = ["all"] }
