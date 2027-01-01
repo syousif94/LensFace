@@ -107,7 +107,7 @@ fn main() {
         std::process::exit(1);
     }
     let (mut frame, mut ras) = (Frame::new(466, 466), Raster::new());
-    Canvas::new().render(&desk.last.borrow(), &mut frame, &mut ras);
+    Canvas::new().render(desk.last.borrow().clone(), &mut frame, &mut ras);
     // what is outside the round glass isn't seen
     for (i, p) in frame.px.iter_mut().enumerate() {
         let (x, y) = ((i % 466) as f32 - 232.5, (i / 466) as f32 - 232.5);

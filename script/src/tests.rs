@@ -130,7 +130,7 @@ fn the_example_in_the_guide_runs_and_draws() {
     // a frame holds one frame's shapes, not every frame's so far
     assert_eq!(last.len(), 5);
     let (mut canvas, mut f, mut ras) = (canvas::Canvas::new(), Frame::new(466, 466), Raster::new());
-    assert_eq!(canvas.render(&last, &mut f, &mut ras), Some((0, 465)));
+    assert_eq!(canvas.render(last.clone(), &mut f, &mut ras), Some((0, 465)));
     assert_ne!(f.get(233, 43), [0; 3]);
 
     // the count is there the next time it runs

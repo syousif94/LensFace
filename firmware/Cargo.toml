@@ -21,6 +21,8 @@ debug = true
 [features]
 # Sound recording and playback over Wi-Fi for tuning (see mic.rs); never for a release.
 capture = []
+# Starts the script named in AUTORUN half a minute after boot, to measure it; never for a release.
+autorun = []
 
 [dependencies]
 face-core = { path = "../face-core" }

@@ -38,6 +38,10 @@ type Done<T> = Result<T, String>;
 pub trait Host {
     /// The user, the app or the assistant asked the script to end.
     fn stopped(&self) -> bool;
+    /// The script has taken so much memory that the face is running short; it is ended.
+    fn short_of_memory(&self) -> bool {
+        false
+    }
     /// Called every few thousand steps, to let other threads run.
     fn breathe(&self) {}
     /// Show this frame and wait until it is on the screen.
@@ -134,9 +138,9 @@ fn engine(host: Option<Rc<dyn Host>>) -> Engine {
     let mut e = Engine::new();
     e.set_max_call_levels(24);
     e.set_max_expr_depths(64, 32);
-    e.set_max_string_size(32 * 1024);
-    e.set_max_array_size(4096);
-    e.set_max_map_size(1024);
+    // No limits on the size of strings, lists and maps: with them the engine measures every value
+    // after every step, which made scripts many times slower. `Host::short_of_memory` ends a script
+    // that takes too much instead.
 
     // whole numbers where the built-in ones want decimals
     e.register_fn("sin", |x: Dynamic| num(&x).map(f32::sin));
@@ -153,9 +157,16 @@ fn engine(host: Option<Rc<dyn Host>>) -> Engine {
     };
 
     let h = host.clone();
+    // this runs after every step, so it has to be nearly free
     e.on_progress(move |ops| {
-        if ops % 2048 == 0 {
+        if ops & 0xff != 0 {
+            return None;
+        }
+        if ops & 0xffff == 0 {
             h.breathe();
+        }
+        if h.short_of_memory() {
+            return Some("memory".into());
         }
         h.stopped().then_some(Dynamic::UNIT)
     });
@@ -250,7 +261,14 @@ fn engine(host: Option<Rc<dyn Host>>) -> Engine {
     }
     e.register_fn("text_width", |s: Dynamic, size: Dynamic| -> Result<FLOAT, Fail> { Ok(canvas::measure(&words(&s), whole(&size)?.clamp(6, 100) as u32, false)) });
     let (h, l) = (host.clone(), list.clone());
-    e.register_fn("show", move || h.present(l.borrow().clone()));
+    e.register_fn("show", move || -> Result<(), Fail> {
+        h.present(l.borrow().clone());
+        // a frame is where a script is most often stopped, so it ends here and not some steps later
+        if h.stopped() {
+            return Err(EvalAltResult::ErrorTerminated(Dynamic::UNIT, Position::NONE).into());
+        }
+        Ok(())
+    });
 
     // --- input
     let h = host.clone();
@@ -403,8 +421,11 @@ pub fn run(code: &str, host: Rc<dyn Host>) -> Result<(), String> {
     let ast = e.compile(code).map_err(|e| e.to_string())?;
     match e.run_ast_with_scope(&mut Scope::new(), &ast) {
         Ok(()) => Ok(()),
-        Err(err) if matches!(*err, EvalAltResult::ErrorTerminated(..)) => Ok(()),
-        Err(err) => Err(explain(&err)),
+        Err(err) => match *err {
+            EvalAltResult::ErrorTerminated(ref why, _) if why.is_string() => Err("It used too much memory".into()),
+            EvalAltResult::ErrorTerminated(..) => Ok(()),
+            _ => Err(explain(&err)),
+        },
     }
 }
 

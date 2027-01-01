@@ -65,6 +65,8 @@ use std::time::{Duration, Instant};
 static HEAP: heap::Heap = heap::Heap;
 
 const FRAME_TIME: Duration = Duration::from_millis(33); // ~30 fps cap
+/// How long a script's screen says how to leave it.
+const EXIT_HINT: Duration = Duration::from_secs(3);
 const STATUS_PERIOD: Duration = Duration::from_secs(1);
 /// Internal RAM, because this thread saves settings to flash; about 9 KB is used.
 const RENDER_STACK: usize = 20 * 1024;
@@ -454,6 +456,9 @@ fn render_loop(
     let mut list = ListUi::new();
     let mut pager = PagerUi::new();
     let mut canvas = Canvas::new();
+    // when the running script got the screen, whether its frames carry the hint on leaving, and
+    // whether this turn of the loop drew one
+    let (mut script_began, mut hinted, mut drew_script) = (None::<Instant>, false, false);
     // what a script sees of a swipe: how far the finger has gone since it came down
     let mut dragged = (0.0f32, 0.0f32);
     // the names behind the cards of the script list
@@ -626,9 +631,26 @@ fn render_loop(
                 }
             }
         }
+        #[cfg(feature = "autorun")]
+        {
+            // for measuring on the bench: start a saved script by itself, and stop it again
+            static AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let secs = booted.elapsed().as_secs() as u32;
+            if secs >= 30 && AT.load(Ordering::Relaxed) == 0 {
+                AT.store(1, Ordering::Relaxed);
+                shared.script.want(env!("AUTORUN"));
+            }
+            if secs >= 75 && AT.load(Ordering::Relaxed) == 1 {
+                AT.store(2, Ordering::Relaxed);
+                info!("autorun: stopping");
+                shared.script.stop();
+            }
+        }
         let scripting = shared.script.active();
         if scripting && ring.is_none() && screen != Screen::Script {
             screen = Screen::Script;
+            script_began = Some(Instant::now());
+            hinted = false;
             canvas.invalidate();
             dragged = (0.0, 0.0);
         } else if !scripting && screen == Screen::Script {
@@ -657,7 +679,7 @@ fn render_loop(
                 }
                 _ => None,
             };
-            if bev == BtnEv::HoldA {
+            if matches!(bev, BtnEv::HoldA | BtnEv::BothHeld) {
                 shared.script.stop();
             }
             shared.script.feed(script::Inputs {
@@ -788,7 +810,7 @@ fn render_loop(
         if asleep {
             continue;
         }
-        if bev == BtnEv::BothHeld {
+        if bev == BtnEv::BothHeld && screen != Screen::Script {
             hud_on = !hud_on;
             info!("debug HUD {}", if hud_on { "on" } else { "off" });
             if !hud_on {
@@ -1015,15 +1037,30 @@ fn render_loop(
                 list.update(dt);
                 list.render(&mut frame, &mut ui_raster)
             }
-            Screen::Script => match shared.script.take_frame() {
-                Some(shapes) => {
-                    let rows = canvas.render(&shapes, &mut frame, &mut ui_raster);
-                    // the script goes on to its next frame while this one is sent
-                    shared.script.shown();
-                    rows
+            Screen::Script => {
+                // how to leave, over the first few seconds
+                let hint = script_began.is_some_and(|t| t.elapsed() < EXIT_HINT);
+                match shared.script.take_frame() {
+                    Some(mut shapes) => {
+                        if hint {
+                            use face_core::canvas::{ink, round_rect, Align, Draw};
+                            shapes.push(Draw::Poly(round_rect(113.0, 396.0, 240.0, 30.0, 15.0), ink("#000000cc")));
+                            shapes.push(Draw::Text { s: "Hold left button to exit".into(), x: 233.0, y: 411.0, size: 14, bold: false, align: Align::Center, ink: ink("#d0d0d5") });
+                        }
+                        hinted = hint;
+                        drew_script = true;
+                        let rows = canvas.render(shapes, &mut frame, &mut ui_raster);
+                        // the script goes on to its next frame while this one is sent
+                        shared.script.shown();
+                        rows
+                    }
+                    None if hinted && !hint => {
+                        hinted = false;
+                        canvas.drop_last(2, &mut frame, &mut ui_raster)
+                    }
+                    None => None,
                 }
-                None => None,
-            },
+            }
             Screen::Face => {
                 face.update(dt, angles);
                 face.render(&mut frame)
@@ -1061,10 +1098,17 @@ fn render_loop(
                 ms(parts[2]),
                 mic.as_ref().map(|m| format!("{:.1} dBFS", m.lock().unwrap().db)).unwrap_or_else(|| "off".into())
             );
+            if screen == Screen::Script {
+                let (frames, each) = shared.script.pace();
+                info!("script: {frames} frames in that time, {each:.1} ms of its own work on each");
+            }
             stats = (0, Duration::ZERO, Instant::now());
             parts = [Duration::ZERO; 3];
         }
-        if el < FRAME_TIME {
+        if el < FRAME_TIME && screen == Screen::Script && !std::mem::take(&mut drew_script) {
+            // the script's next frame is shown as soon as it is ready, not a whole frame later
+            shared.script.wait_frame(FRAME_TIME - el);
+        } else if el < FRAME_TIME {
             std::thread::sleep(FRAME_TIME - el);
         } else {
             FreeRtos::delay_ms(1);

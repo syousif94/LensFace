@@ -186,9 +186,10 @@ impl Buttons {
                     k.held = true;
                     ev = hold;
                 }
-            } else if k.since.take().is_some() {
+            } else if let Some(since) = k.since.take() {
                 if !self.combo && !k.held {
-                    ev = click;
+                    // a hold that ended between two looks at the button is still a hold
+                    ev = hold.filter(|_| since.elapsed() >= HOLD).unwrap_or(click);
                 }
                 k.held = false;
             }

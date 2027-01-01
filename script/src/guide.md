@@ -12,6 +12,9 @@ radians, atan2(y, x), sqrt(x), abs(x), min(a, b), max(a, b), PI(). There are no 
 see variables outside themselves, so pass what they need and return what changed.
 
 A script usually sets up, then loops: read input, draw the whole frame, call show().
+The chip is small: a frame has time for a few thousand steps, so keep the work in the loop light. Reading
+bricks[i].alive is quick; let b = bricks[i] copies the whole map, and for b in bricks copies the whole list.
+Only the rows that changed since the last frame are redrawn, so a frame that moves little is cheap.
 
 Drawing. x grows to the right and y downward; the middle is 233, 233, and the corners are outside the round
 glass, so keep things within about 220 pixels of the middle. Colours are names (black white red orange

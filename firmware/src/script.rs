@@ -62,6 +62,10 @@ struct State {
     bus: Vec<BusJob>,
     bus_done: Vec<(u32, Result<Vec<u8>, String>)>,
     next_job: u32,
+    /// Frames shown and the time the script took over them, since last asked (for the log).
+    paced: (u32, Duration),
+    /// When the script went on after its last frame.
+    went_on: Option<Instant>,
 }
 
 /// What the script reads of the board, as the render thread saw it this frame.
@@ -85,7 +89,7 @@ pub struct Outputs {
 }
 
 #[derive(Default)]
-pub struct Runtime(Mutex<State>, Condvar);
+pub struct Runtime(Mutex<State>, Condvar, std::sync::atomic::AtomicBool);
 
 impl Runtime {
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -102,6 +106,7 @@ impl Runtime {
         let mut s = self.lock();
         s.wanted = Some(name.to_string());
         s.stop = s.running.is_some();
+        self.2.store(s.stop, std::sync::atomic::Ordering::Release);
         self.1.notify_all();
     }
 
@@ -122,6 +127,7 @@ impl Runtime {
         let mut s = self.lock();
         s.wanted = None;
         s.stop = s.running.is_some();
+        self.2.store(s.stop, std::sync::atomic::Ordering::Release);
         self.1.notify_all();
     }
 
@@ -170,6 +176,12 @@ impl Runtime {
         self.lock().frame.take()
     }
 
+    /// Wait until the script has a frame ready, or has ended, for at most `wait`.
+    pub fn wait_frame(&self, wait: Duration) {
+        let s = self.lock();
+        let _ = self.1.wait_timeout_while(s, wait, |s| s.frame.is_none() && s.running.is_some() && !s.stop);
+    }
+
     /// The frame is on the screen; the script goes on.
     pub fn shown(&self) {
         let mut s = self.lock();
@@ -180,6 +192,12 @@ impl Runtime {
     pub fn outputs(&self) -> Outputs {
         let s = self.lock();
         Outputs { buzz: s.buzz_until.is_some_and(|t| Instant::now() < t), led: s.led, brightness: s.brightness }
+    }
+
+    /// Frames since the last call, and how long the script took to make each, in milliseconds.
+    pub fn pace(&self) -> (u32, f32) {
+        let (n, took) = std::mem::take(&mut self.lock().paced);
+        (n, if n == 0 { 0.0 } else { took.as_secs_f32() * 1000.0 / n as f32 })
     }
 
     pub fn take_bus(&self) -> Vec<BusJob> {
@@ -238,7 +256,13 @@ fn or<'a>(chosen: &'a str, default: &'a str) -> &'a str {
 
 impl Host for Board {
     fn stopped(&self) -> bool {
-        self.rt().lock().stop
+        // asked after every few steps of the script, so without the lock
+        self.rt().2.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn short_of_memory(&self) -> bool {
+        // the face itself needs this much left for a chat
+        unsafe { esp_idf_svc::sys::heap_caps_get_free_size(esp_idf_svc::sys::MALLOC_CAP_SPIRAM) < 768 * 1024 }
     }
 
     fn breathe(&self) {
@@ -249,7 +273,11 @@ impl Host for Board {
     fn present(&self, list: Vec<Draw>) {
         let rt = self.rt();
         let mut s = rt.lock();
+        if let Some(t) = s.went_on.take() {
+            s.paced = (s.paced.0 + 1, s.paced.1 + t.elapsed());
+        }
         s.frame = Some(list);
+        rt.1.notify_all();
         let (at, until) = (s.shown, Instant::now() + FRAME_WAIT);
         while s.shown == at && !s.stop {
             let left = until.saturating_duration_since(Instant::now());
@@ -258,6 +286,7 @@ impl Host for Board {
             }
             s = rt.1.wait_timeout(s, left).unwrap().0;
         }
+        s.went_on = Some(Instant::now());
     }
 
     fn touch(&self) -> Touch {
@@ -422,6 +451,9 @@ impl Host for Board {
     }
 
     fn log(&self, line: &str) {
+        if cfg!(feature = "autorun") {
+            info!("script says: {line}");
+        }
         self.rt().note(line);
     }
 }
@@ -443,7 +475,13 @@ pub fn check(code: &str) -> Result<(), String> {
 
 /// Start the script called `name` on a thread of its own.
 pub fn launch(shared: &Arc<Shared>, speaker: &Speaker, name: &str) -> Result<()> {
-    let script = library::script(name)?;
+    #[allow(unused_mut)]
+    let mut script = library::script(name)?;
+    #[cfg(feature = "autorun")]
+    if let Some(code) = option_env!("AUTORUN_CODE") {
+        // the bench build can run a file from the Mac under a saved script's name
+        script.code = code.to_string();
+    }
     let name = library::name_of(name)?;
     {
         let mut s = shared.script.lock();
@@ -452,6 +490,7 @@ pub fn launch(shared: &Arc<Shared>, speaker: &Speaker, name: &str) -> Result<()>
         }
         let wanted = s.wanted.take();
         *s = State { running: Some(name.clone()), wanted, ..Default::default() };
+        shared.script.2.store(false, std::sync::atomic::Ordering::Release);
     }
     let (sh, sp, n) = (shared.clone(), speaker.clone(), name.clone());
     // below the render and audio threads, so a script that never rests can't stall them
@@ -470,6 +509,7 @@ pub fn launch(shared: &Arc<Shared>, speaker: &Speaker, name: &str) -> Result<()>
         let mut s = sh.script.lock();
         s.running = None;
         s.stop = false;
+        sh.script.2.store(false, std::sync::atomic::Ordering::Release);
         s.error = result.err();
         (s.frame, s.led, s.brightness, s.buzz_until) = (None, None, None, None);
         sh.script.1.notify_all();

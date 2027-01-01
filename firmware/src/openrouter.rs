@@ -259,7 +259,10 @@ impl Session {
         ];
         conn.initiate_request(Method::Post, &format!("{BASE}{path}"), &headers)?;
         for p in parts {
-            conn.write_all(p)?;
+            // in small pieces: the cipher needs internal memory for each, and there is little of it
+            for piece in p.chunks(2048) {
+                conn.write_all(piece)?;
+            }
         }
         conn.initiate_response()?;
         self.conn = Some(conn);

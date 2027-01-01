@@ -12,7 +12,7 @@ use u8g2_fonts::{fonts, FontRenderer};
 use crate::anim::PI;
 use crate::config::Rgb;
 use crate::raster::{Frame, Paint, Pt, Raster, Rows};
-use crate::ui::{capsule, rrect, text, text_width};
+use crate::ui::{text, text_width};
 
 /// A colour and how opaque it is, 0 to 1.
 pub type Ink = (Rgb, f32);
@@ -69,22 +69,62 @@ pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<Pt> {
     alloc::vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
 }
 
+/// Cosine and sine at each sixteenth of a half turn, up to a quarter turn. The chip has no fast
+/// sine, and a rounded corner is always these same angles.
+const QUARTER: [(f32, f32); 9] = [
+    (1.0, 0.0),
+    (0.980_785_3, 0.195_090_32),
+    (0.923_879_5, 0.382_683_43),
+    (0.831_469_6, 0.555_570_24),
+    (0.707_106_77, 0.707_106_77),
+    (0.555_570_24, 0.831_469_6),
+    (0.382_683_43, 0.923_879_5),
+    (0.195_090_32, 0.980_785_3),
+    (0.0, 1.0),
+];
+
 pub fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<Pt> {
     let r = r.clamp(0.0, w.min(h) / 2.0);
     if r < 0.5 {
-        rect(x, y, w, h)
-    } else {
-        rrect(x, y, w, h, r)
+        return rect(x, y, w, h);
     }
+    let mut v = Vec::with_capacity(36);
+    // clockwise from the top of the right-hand top corner, each corner a quarter turn on
+    let corners = [(x + w - r, y + r), (x + w - r, y + h - r), (x + r, y + h - r), (x + r, y + r)];
+    for (i, (cx, cy)) in corners.into_iter().enumerate() {
+        for (c, s) in QUARTER {
+            let (ux, uy) = match i {
+                0 => (s, -c),
+                1 => (c, s),
+                2 => (-s, c),
+                _ => (-c, -s),
+            };
+            v.push((cx + ux * r, cy + uy * r));
+        }
+    }
+    v
 }
 
 fn sides(r: f32) -> usize {
     ((r * 0.9) as usize).clamp(12, 96)
 }
 
+/// Call `f` with the cosine and sine of `n + 1` angles, from `a0` in steps of `step` radians. Each
+/// is turned from the one before, which costs two sines for the lot.
+fn sweep(a0: f32, step: f32, n: usize, mut f: impl FnMut(f32, f32)) {
+    let (mut c, mut s) = if a0 == 0.0 { (1.0, 0.0) } else { (cosf(a0), sinf(a0)) };
+    let (dc, ds) = (cosf(step), sinf(step));
+    for _ in 0..=n {
+        f(c, s);
+        (c, s) = (c * dc - s * ds, s * dc + c * ds);
+    }
+}
+
 pub fn circle(cx: f32, cy: f32, r: f32) -> Vec<Pt> {
     let n = sides(r);
-    (0..n).map(|i| i as f32 / n as f32 * 2.0 * PI).map(|a| (cx + cosf(a) * r, cy + sinf(a) * r)).collect()
+    let mut v = Vec::with_capacity(n);
+    sweep(0.0, 2.0 * PI / n as f32, n - 1, |c, s| v.push((cx + c * r, cy + s * r)));
+    v
 }
 
 /// A circle's outline `w` wide, or the part of it from angle `a0` to `a1` in degrees, clockwise from
@@ -93,17 +133,33 @@ pub fn arc(cx: f32, cy: f32, r: f32, w: f32, a0: f32, a1: f32) -> Vec<Pt> {
     let (ro, ri) = (r + w / 2.0, (r - w / 2.0).max(0.0));
     let span = (a1 - a0).clamp(-360.0, 360.0);
     let n = ((sides(ro) as f32 * span.abs() / 360.0) as usize).max(2);
-    let at = |i: usize, rad: f32| {
-        let a = (a0 + span * i as f32 / n as f32 - 90.0) * PI / 180.0;
-        (cx + cosf(a) * rad, cy + sinf(a) * rad)
-    };
-    let mut v: Vec<Pt> = (0..=n).map(|i| at(i, ro)).collect();
-    v.extend((0..=n).rev().map(|i| at(i, ri)));
+    let mut unit: Vec<Pt> = Vec::with_capacity(n + 1);
+    sweep((a0 - 90.0) * PI / 180.0, span / n as f32 * PI / 180.0, n, |c, s| unit.push((c, s)));
+    let mut v: Vec<Pt> = unit.iter().map(|(c, s)| (cx + c * ro, cy + s * ro)).collect();
+    v.extend(unit.iter().rev().map(|(c, s)| (cx + c * ri, cy + s * ri)));
     v
 }
 
+/// A line `w` wide with round ends.
 pub fn line(x0: f32, y0: f32, x1: f32, y1: f32, w: f32) -> Vec<Pt> {
-    capsule((x0, y0), (x1, y1), w.max(1.0))
+    let r = w.max(1.0) / 2.0;
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let len = libm::sqrtf(dx * dx + dy * dy);
+    // along the line, and across it
+    let (ux, uy) = if len > 1e-4 { (dx / len, dy / len) } else { (1.0, 0.0) };
+    let (nx, ny) = (-uy, ux);
+    // half a turn in eight steps, from the quarter's table
+    let half = |k: usize| if k <= 4 { QUARTER[2 * k] } else { (-QUARTER[2 * (8 - k)].0, QUARTER[2 * (8 - k)].1) };
+    let mut v = Vec::with_capacity(18);
+    for k in 0..=8 {
+        let (c, s) = half(k);
+        v.push((x0 + (nx * c - ux * s) * r, y0 + (ny * c - uy * s) * r));
+    }
+    for k in 0..=8 {
+        let (c, s) = half(k);
+        v.push((x1 + (-nx * c + ux * s) * r, y1 + (-ny * c + uy * s) * r));
+    }
+    v
 }
 
 /// The font nearest to `size` pixels: Helvetica up to 24, then a wide bold face for large figures.
@@ -131,50 +187,220 @@ pub fn measure(s: &str, size: u32, bold: bool) -> f32 {
     text_width(&font(size, bold), s) as f32
 }
 
-/// Shows the latest list. Keeps the frame it drew last to tell which rows changed.
+/// Shows the latest list. Keeps the list it drew last, and draws again only the rows where the two
+/// differ: a game that moves a ball and a paddle repaints a few dozen rows, not the screen.
 #[derive(Default)]
 pub struct Canvas {
-    shown: Vec<[u8; 3]>,
+    /// The list on the screen, a number that stands for each shape, and the rows each covers.
+    prev: Vec<Draw>,
+    prev_keys: Vec<u64>,
+    prev_rows: Vec<Option<(usize, usize)>>,
+    /// Nothing of this canvas is on the screen: another screen was shown since.
+    stale: bool,
+    dirty: Vec<bool>,
+    band: Frame,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Frame { w: 0, h: 0, px: Vec::new() }
+    }
+}
+
+/// A number that is the same for two shapes only if they draw the same (as good as always).
+fn key(d: &Draw) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |v: u32| {
+        for b in v.to_le_bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    let ink = |add: &mut dyn FnMut(u32), (c, a): Ink| {
+        add(u32::from_le_bytes([c.0, c.1, c.2, 0]));
+        add(a.to_bits());
+    };
+    match d {
+        Draw::Clear(c) => {
+            add(1);
+            add(u32::from_le_bytes([c.0, c.1, c.2, 0]));
+        }
+        Draw::Poly(pts, i) => {
+            add(2);
+            for p in pts {
+                add(p.0.to_bits());
+                add(p.1.to_bits());
+            }
+            ink(&mut add, *i);
+        }
+        Draw::Text { s, x, y, size, bold, align, ink: i } => {
+            add(3);
+            for b in s.bytes() {
+                add(b as u32);
+            }
+            add(x.to_bits());
+            add(y.to_bits());
+            add(*size);
+            add(*bold as u32 * 4 + *align as u32);
+            ink(&mut add, *i);
+        }
+    }
+    h
+}
+
+fn halign(a: Align) -> Ha {
+    match a {
+        Align::Left => Ha::Left,
+        Align::Center => Ha::Center,
+        Align::Right => Ha::Right,
+    }
+}
+
+/// The rows a shape can touch on a screen `h` rows high.
+fn rows_of(d: &Draw, h: usize) -> Option<(usize, usize)> {
+    let (top, bottom) = match d {
+        Draw::Clear(_) => return Some((0, h - 1)),
+        Draw::Poly(pts, _) if pts.len() >= 3 => {
+            let ys = pts.iter().map(|p| p.1);
+            (libm::floorf(ys.clone().fold(f32::INFINITY, f32::min)), libm::floorf(ys.fold(f32::NEG_INFINITY, f32::max)))
+        }
+        Draw::Poly(..) => return None,
+        Draw::Text { s, x, y, size, bold, align, .. } => {
+            let at = embedded_graphics_core::prelude::Point::new(libm::floorf(*x) as i32, libm::floorf(*y) as i32);
+            let b = font(*size, *bold).get_rendered_dimensions_aligned(s.as_str(), at, Vp::Center, halign(*align)).ok()??;
+            ((b.top_left.y - 1) as f32, (b.top_left.y + b.size.height as i32) as f32)
+        }
+    };
+    if !(top.is_finite() && bottom.is_finite()) || bottom < 0.0 || top > (h - 1) as f32 {
+        return None;
+    }
+    Some((top.max(0.0) as usize, (bottom as usize).min(h - 1)))
 }
 
 impl Canvas {
     pub fn new() -> Self {
-        Self::default()
+        Self { stale: true, ..Default::default() }
     }
 
-    /// The next frame is sent whole, as after another screen was shown.
+    /// The next frame is drawn whole, as after another screen was shown.
     pub fn invalidate(&mut self) {
-        self.shown.clear();
+        self.stale = true;
     }
 
-    /// Draw `list` over the frame before it and return the rows that changed.
-    pub fn render(&mut self, list: &[Draw], f: &mut Frame, ras: &mut Raster) -> Rows {
-        for d in list {
-            match d {
-                Draw::Clear(c) => f.clear(*c),
-                Draw::Poly(pts, (c, a)) if pts.len() >= 3 => {
-                    ras.fill(f, pts, Paint::Over(*c, *a));
-                }
-                Draw::Poly(..) => {}
-                Draw::Text { s, x, y, size, bold, align, ink: (c, a) } => {
-                    let h = match align {
-                        Align::Left => Ha::Left,
-                        Align::Center => Ha::Center,
-                        Align::Right => Ha::Right,
-                    };
-                    text(f, &font(*size, *bold), s, *x, *y, Vp::Center, h, *c, *a);
-                }
+    /// Mark the rows where `list` differs from the list on the screen.
+    fn compare(&mut self, keys: &[u64], rows: &[Option<(usize, usize)>], h: usize) {
+        self.dirty.clear();
+        self.dirty.resize(h, false);
+        let mut old: Vec<u64> = self.prev_keys.clone();
+        let mut new: Vec<u64> = keys.to_vec();
+        old.sort_unstable();
+        new.sort_unstable();
+        // the shapes that only one of the two lists has, counting repeats
+        let mut only: Vec<u64> = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() || j < new.len() {
+            if j == new.len() || (i < old.len() && old[i] < new[j]) {
+                only.push(old[i]);
+                i += 1;
+            } else if i == old.len() || new[j] < old[i] {
+                only.push(new[j]);
+                j += 1;
+            } else {
+                i += 1;
+                j += 1;
             }
         }
-        if self.shown.len() != f.px.len() {
-            self.shown = f.px.clone();
-            return Some((0, f.h - 1));
+        only.dedup();
+        let lone = |k: &u64| only.binary_search(k).is_ok();
+        // what both have must also come in the same order, or what covers what has changed
+        let same_order = self.prev_keys.iter().filter(|k| !lone(k)).eq(keys.iter().filter(|k| !lone(k)));
+        if !same_order {
+            self.dirty.fill(true);
+            return;
         }
-        let differs = |y: &usize| f.px[y * f.w..(y + 1) * f.w] != self.shown[y * f.w..(y + 1) * f.w];
-        let first = (0..f.h).find(differs)?;
-        let last = (first..f.h).rev().find(differs).unwrap_or(first);
-        self.shown[first * f.w..(last + 1) * f.w].copy_from_slice(&f.px[first * f.w..(last + 1) * f.w]);
-        Some((first, last))
+        let marks = self.prev_keys.iter().zip(&self.prev_rows).chain(keys.iter().zip(rows));
+        for (_, span) in marks.filter(|(k, _)| lone(k)) {
+            if let Some((a, b)) = *span {
+                self.dirty[a..=b].fill(true);
+            }
+        }
+    }
+
+    /// Show the list on the screen again without its last `n` shapes.
+    pub fn drop_last(&mut self, n: usize, f: &mut Frame, ras: &mut Raster) -> Rows {
+        let mut list = self.prev.clone();
+        list.truncate(list.len().saturating_sub(n));
+        self.render(list, f, ras)
+    }
+
+    /// Show `list`, and return the rows of the frame that changed.
+    pub fn render(&mut self, list: Vec<Draw>, f: &mut Frame, ras: &mut Raster) -> Rows {
+        let keys: Vec<u64> = list.iter().map(key).collect();
+        let rows: Vec<Option<(usize, usize)>> = list.iter().map(|d| rows_of(d, f.h)).collect();
+        // a list that never clears draws over what is there, so every row counts as changed
+        let whole = self.stale || self.dirty.len() != f.h || !list.iter().any(|d| matches!(d, Draw::Clear(_)));
+        if whole {
+            self.dirty.clear();
+            self.dirty.resize(f.h, true);
+        } else {
+            self.compare(&keys, &rows, f.h);
+        }
+        self.stale = false;
+        let first = self.dirty.iter().position(|d| *d);
+        let last = self.dirty.iter().rposition(|d| *d);
+        let mut y = 0;
+        while y < f.h {
+            if !self.dirty[y] {
+                y += 1;
+                continue;
+            }
+            let (top, mut bottom) = (y, y);
+            while bottom + 1 < f.h && self.dirty[bottom + 1] {
+                bottom += 1;
+            }
+            y = bottom + 1;
+            if top == 0 && bottom == f.h - 1 {
+                paint(&list, &rows, f, ras, 0, f.h - 1);
+                continue;
+            }
+            // this band alone, drawn apart and put in place
+            let mut band = core::mem::take(&mut self.band);
+            (band.w, band.h) = (f.w, bottom - top + 1);
+            band.px.resize(band.w * band.h, [0; 3]);
+            band.px.copy_from_slice(&f.px[top * f.w..(bottom + 1) * f.w]);
+            paint(&list, &rows, &mut band, ras, top, bottom);
+            f.px[top * f.w..(bottom + 1) * f.w].copy_from_slice(&band.px);
+            self.band = band;
+        }
+        (self.prev, self.prev_keys, self.prev_rows) = (list, keys, rows);
+        Some((first?, last?))
+    }
+}
+
+/// Draw the shapes of `list` that reach rows `top` to `bottom` into `f`, whose first row is `top`.
+fn paint(list: &[Draw], rows: &[Option<(usize, usize)>], f: &mut Frame, ras: &mut Raster, top: usize, bottom: usize) {
+    let dy = top as f32;
+    let mut moved: Vec<Pt> = Vec::new();
+    for (d, span) in list.iter().zip(rows) {
+        if !span.is_some_and(|(a, b)| a <= bottom && b >= top) {
+            continue;
+        }
+        match d {
+            Draw::Clear(c) => f.clear(*c),
+            Draw::Poly(pts, (c, a)) => {
+                let pts = if top == 0 {
+                    &pts[..]
+                } else {
+                    moved.clear();
+                    moved.extend(pts.iter().map(|p| (p.0, p.1 - dy)));
+                    &moved[..]
+                };
+                ras.fill(f, pts, Paint::Over(*c, *a));
+            }
+            Draw::Text { s, x, y, size, bold, align, ink: (c, a) } => {
+                // whole pixels, as the text itself is placed
+                text(f, &font(*size, *bold), s, *x, libm::floorf(*y) - dy, Vp::Center, halign(*align), *c, *a);
+            }
+        }
     }
 }
 
@@ -196,11 +422,42 @@ mod tests {
     fn only_changed_rows_are_sent() {
         let (mut c, mut f, mut ras) = (Canvas::new(), Frame::new(466, 466), Raster::new());
         let frame = |y: f32| alloc::vec![Draw::Clear(Rgb::BLACK), Draw::Poly(rect(100.0, y, 50.0, 10.0), (Rgb::WHITE, 1.0))];
-        assert_eq!(c.render(&frame(100.0), &mut f, &mut ras), Some((0, 465)));
-        assert_eq!(c.render(&frame(100.0), &mut f, &mut ras), None);
-        assert_eq!(c.render(&frame(120.0), &mut f, &mut ras), Some((100, 129)));
+        assert_eq!(c.render(frame(100.0), &mut f, &mut ras), Some((0, 465)));
+        assert_eq!(c.render(frame(100.0), &mut f, &mut ras), None);
+        assert_eq!(c.render(frame(120.0), &mut f, &mut ras), Some((100, 130)));
         assert_eq!(f.get(120, 125), [255; 3]);
         assert_eq!(f.get(120, 105), [0; 3]);
+    }
+
+    /// A frame drawn by its changed rows must be the frame drawn whole.
+    #[test]
+    fn a_frame_drawn_in_parts_equals_one_drawn_whole() {
+        let scene = |t: f32, score: u32| {
+            let mut v = alloc::vec![Draw::Clear(Rgb(6, 10, 22)), Draw::Poly(arc(233.0, 233.0, 219.0, 2.0, 0.0, 360.0), ink("#1a2748"))];
+            for i in 0..20 {
+                if i != 7 || score == 0 {
+                    v.push(Draw::Poly(round_rect(96.0 + (i % 5) as f32 * 56.0, 110.0 + (i / 5) as f32 * 30.0, 50.0, 22.0, 5.0), ink("#f472b6")));
+                }
+            }
+            v.push(Draw::Poly(round_rect(200.0 + t * 3.0, 360.0, 80.0, 12.0, 6.0), ink("#38bdf8")));
+            v.push(Draw::Poly(circle(150.0 + t * 5.5, 300.0 - t * 4.25, 6.0), ink("white")));
+            v.push(Draw::Poly(round_rect(93.0, 246.0, 280.0, 82.0, 16.0), ink("#0a1020ee")));
+            v.push(Draw::Text { s: alloc::format!("SCORE {score}"), x: 120.0, y: 86.0, size: 16, bold: false, align: Align::Left, ink: ink("white") });
+            v.push(Draw::Text { s: "TILT TO STEER".into(), x: 233.0, y: 270.5, size: 20, bold: false, align: Align::Center, ink: ink("#67e8f9") });
+            v
+        };
+        let (mut c, mut f, mut ras) = (Canvas::new(), Frame::new(466, 466), Raster::new());
+        for step in 0..12 {
+            let list = scene(step as f32, if step > 6 { 30 } else { 0 });
+            let rows = c.render(list.clone(), &mut f, &mut ras);
+            let (mut whole, mut g) = (Canvas::new(), Frame::new(466, 466));
+            whole.render(list, &mut g, &mut ras);
+            assert!(f.px == g.px, "step {step} differs");
+            if step > 0 {
+                let (a, b) = rows.unwrap();
+                assert!(a > 50 && b < 400, "step {step} redrew rows {a} to {b}");
+            }
+        }
     }
 
     #[test]
@@ -214,7 +471,7 @@ mod tests {
             Draw::Poly(line(20.0, 400.0, 120.0, 400.0, 6.0), ink("white")),
             Draw::Text { s: "12:34".into(), x: 233.0, y: 60.0, size: 40, bold: true, align: Align::Center, ink: ink("white") },
         ];
-        c.render(&list, &mut f, &mut ras);
+        c.render(list, &mut f, &mut ras);
         assert_eq!(f.get(233, 233), [255, 69, 58]);
         // the ring is hollow
         assert_eq!(f.get(233, 133), [48, 209, 88]);
@@ -225,5 +482,16 @@ mod tests {
         assert_eq!(f.get(70, 400), [255; 3]);
         assert!((190..276).any(|x| f.get(x, 60) != [0; 3]));
         assert!(measure("12:34", 40, true) > measure("12:34", 14, false));
+    }
+
+    /// The quick shape builders give the shapes the slow, exact ones do.
+    #[test]
+    fn quick_shapes_match_exact_ones() {
+        let near = |a: &[Pt], b: &[Pt]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01);
+        assert!(near(&round_rect(10.0, 20.0, 80.0, 30.0, 9.0), &crate::ui::rrect(10.0, 20.0, 80.0, 30.0, 9.0)));
+        assert!(near(&line(10.0, 20.0, 80.5, 33.0, 7.0), &crate::ui::capsule((10.0, 20.0), (80.5, 33.0), 7.0)));
+        assert!(near(&line(50.0, 90.0, 50.0, 20.0, 3.0), &crate::ui::capsule((50.0, 90.0), (50.0, 20.0), 3.0)));
+        let exact: Vec<Pt> = (0..96).map(|i| i as f32 / 96.0 * 2.0 * PI).map(|a| (233.0 + cosf(a) * 219.0, 233.0 + sinf(a) * 219.0)).collect();
+        assert!(near(&circle(233.0, 233.0, 219.0), &exact));
     }
 }
