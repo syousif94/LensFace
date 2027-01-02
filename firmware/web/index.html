@@ -192,6 +192,9 @@ details.more[open]>summary{margin-bottom:8px;color:var(--ink)}
       <div class="panel">
     <div class="card">
       <h2>Device</h2>
+      <div class="fld"><label for="fname">Name</label><input type="text" id="fname" maxlength="32" autocomplete="off" spellcheck="false"></div>
+      <div class="btns"><button id="rename">Rename</button></div>
+      <div class="status" id="nstat" role="status"></div>
       <div class="row"><label for="brightness">Brightness</label><input type="range" id="brightness" min="0.05" max="1" step="0.01" value="0.8"><output data-for="brightness"></output></div>
       <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="1" step="0.01" value="0.8"><output data-for="volume"></output></div>
       <div class="checks">
@@ -870,6 +873,8 @@ function showDevice(d){
   else parts.push('No Wi-Fi saved yet');
   if (n.ap_on) parts.push('hotspot ' + n.ap_ssid);
   $('devStatus').textContent = parts.join(' · ');
+  if (d.name && document.activeElement !== $('fname') && !renaming) $('fname').value = d.name;
+  if (d.host && !renaming) stat('nstat', 'Also at http://' + d.host + ' on your network');
   deviceOnline = !!n.sta_ip;
   $('tuned').textContent = d.wake_tuned ? 'Tuned to you' : 'Original';
   $('untune').hidden = !d.wake_tuned;
@@ -909,8 +914,12 @@ async function refresh(first){
       stat('orstat', s.device.has_key ? 'Key saved (' + s.device.key_hint + ')' : 'No key');
       if (s.device.net && s.device.net.sta_ssid){ $('ssid').value = s.device.net.sta_ssid; savedSsid = s.device.net.sta_ssid; passHint(); }
     }
-    // the device menu can change the background, and saves from here send every setting
-    else if (!scheduleSave.t && s.config && /^#[0-9a-f]{6}$/i.test(s.config.cBg)) $('cBg').value = s.config.cBg;
+    // the device menu and the apps can change these, and saves from here send every setting
+    else if (!scheduleSave.t && s.config){
+      if (/^#[0-9a-f]{6}$/i.test(s.config.cBg)) $('cBg').value = s.config.cBg;
+      for (const i of ['brightness','volume']) if (Number.isFinite(s.config[i]) && document.activeElement !== $(i)) $(i).value = s.config[i];
+      readAll();
+    }
     showDevice(s.device);
     api('/api/notes').then(showNotes).catch(()=>{});
   } catch(e){
@@ -929,6 +938,16 @@ setInterval(()=>refresh(false), 5000);
 $('speak').addEventListener('click', () => { const t=$('txt').value.trim(); if (t) send({speak: t}); });
 $('stop').addEventListener('click', () => send({stop: true}));
 $('update').onclick = () => post('/api/update', {}).then(()=>refresh(false)).catch(e=>{ $('fwStatus').textContent = e.message; });
+let renaming = false;
+$('rename').onclick = async () => {
+  renaming = true;
+  try {
+    const r = await post('/api/name', {name: $('fname').value});
+    $('fname').value = r.name;
+    stat('nstat', 'Now ' + r.name + ', at http://' + r.host + '. Its hotspot has the same name.');
+  } catch(e){ stat('nstat', e.message, true); }
+  setTimeout(()=>{ renaming = false; }, 8000);
+};
 $('reboot').onclick = () => post('/api/reboot', {}).then(()=>stat('wstat','Restarting...')).catch(e=>stat('wstat', e.message, true));
 
 // Wi-Fi

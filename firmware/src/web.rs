@@ -4,7 +4,8 @@
 //! |--------|-----------------------------|---------------------------------------|
 //! | GET    | `/`                         | setup page                            |
 //! | GET    | `/api/state`                | → `{config, device}`                  |
-//! | POST   | `/api/config`               | face config object (merged, saved)    |
+//! | POST   | `/api/config`               | face config object (merged, saved); `?try=1` shows it without saving |
+//! | POST   | `/api/name`                 | `{name}` → `{name, host}`: what the face is called, which its hotspot and its `.local` address follow; blank for the name it came with |
 //! | POST   | `/api/action`               | `{expr|overlay|listen|speak|stop|alert|loading|sleep}` |
 //! | GET    | `/api/scan`                 | → `[{ssid, rssi, secure}]`            |
 //! | POST   | `/api/wifi`                 | `{ssid, pass}`                        |
@@ -331,6 +332,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
                     "wake_tuned": crate::tuned::tuned(),
                     "id": s.id,
                     "name": net.ap_ssid,
+                    "host": format!("{}.local", net.host),
                     "mac": { "paired": s.mac().is_some(), "name": s.mac().map(|m| m.name) },
                 }
             }),
@@ -343,8 +345,21 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             Ok(v) => v,
             Err(e) => return fail(req, 400, e),
         };
-        match s.merge_face(v) {
+        let save = query(req.uri(), "try").is_none();
+        match s.merge_face_as(v, save) {
             Ok(()) => ok(req),
+            Err(e) => fail(req, 400, e),
+        }
+    })?;
+
+    let s = shared.clone();
+    server.fn_handler("/api/name", Method::Post, move |mut req| -> Result<()> {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        match s.rename(&b.name) {
+            Ok((name, host)) => send_json(req, 200, &json!({ "ok": true, "name": name, "host": format!("{host}.local") })),
             Err(e) => fail(req, 400, e),
         }
     })?;

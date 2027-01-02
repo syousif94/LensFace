@@ -45,11 +45,19 @@ pub enum NetCmd {
     GotIp,
     /// The face went to sleep or woke; the radio follows.
     Power,
+    /// The face was renamed, so the hotspot has to be started again under the new name.
+    Renamed,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct NetStatus {
+    /// The face's name, which is also what its setup hotspot is called.
     pub ap_ssid: String,
+    /// What it answers to on the network, before ".local".
+    pub host: String,
+    /// The name it came with, `LensFace-` and the end of its address.
+    #[serde(skip)]
+    pub default_name: String,
     pub ap_ip: String,
     pub ap_on: bool,
     pub sta_ssid: String,
@@ -243,6 +251,12 @@ impl Shared {
     /// Merge `patch` (an object of web-page keys) into the stored config, persist it, and bump the
     /// version so the render thread picks it up. Keys the page doesn't send are kept.
     pub fn merge_face(&self, patch: serde_json::Value) -> Result<()> {
+        self.merge_face_as(patch, true)
+    }
+
+    /// The same, written to flash only if `save`: a slider being dragged in an app is shown at
+    /// once and saved when the finger lifts. The next save keeps what was only shown.
+    pub fn merge_face_as(&self, patch: serde_json::Value, save: bool) -> Result<()> {
         let obj = patch.as_object().ok_or_else(|| anyhow::anyhow!("config must be a JSON object"))?;
         // reject anything that can't be parsed into a FaceConfig
         let mut merged = self.face_json();
@@ -252,10 +266,38 @@ impl Shared {
             }
         }
         let _: FaceConfig = serde_json::from_value(merged.clone())?;
-        self.store.save_face(&merged)?;
+        if save {
+            self.store.save_face(&merged)?;
+        }
         *self.face.lock().unwrap() = merged;
         self.face_ver.fetch_add(1, Ordering::AcqRel);
         Ok(())
+    }
+
+    /// Put the face's name, the user's or the one it came with, where the network code reads it.
+    pub fn apply_name(&self) {
+        let mut name = self.settings.lock().unwrap().name.clone();
+        let mut n = self.net.lock().unwrap();
+        if name.is_empty() {
+            name = n.default_name.clone();
+        }
+        n.host = face_core::mdns::host_of(&name).or_else(|| face_core::mdns::host_of(&n.default_name)).unwrap_or_else(|| "lensface".into());
+        n.ap_ssid = name;
+    }
+
+    /// Call the face something else: its hotspot and its `.local` address follow. A blank name
+    /// goes back to the one it came with. Returns the name and the host name it has now.
+    pub fn rename(&self, name: &str) -> Result<(String, String)> {
+        let name = match name.trim() {
+            "" => "",
+            given => face_core::mdns::face_name(given).ok_or_else(|| anyhow::anyhow!("The name must be 1 to 32 characters, with no dot in it"))?,
+        };
+        self.store.save_name(name)?;
+        self.settings.lock().unwrap().name = name.to_string();
+        self.apply_name();
+        self.net_cmd(NetCmd::Renamed);
+        let n = self.net.lock().unwrap();
+        Ok((n.ap_ssid.clone(), n.host.clone()))
     }
 
     pub fn push(&self, c: Cmd) {

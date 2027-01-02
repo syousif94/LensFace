@@ -30,17 +30,30 @@ struct WatchState: Decodable, Equatable {
     var macName: String?
     /// Whether its screen is off to save power.
     var asleep: Bool?
+    /// What it answers to on the network, such as `lensface-1a2b.local`. Older firmware doesn't say.
+    var host: String?
+    /// The screen's brightness and the speaker's volume, 0 to 1, and the background as `#rrggbb`.
+    var brightness: Double?
+    var volume: Double?
+    var background: String?
 
-    private enum Keys: String, CodingKey { case device }
-    private enum Device: String, CodingKey { case id, name, version, free_heap, net, has_key, mac, power }
+    private enum Keys: String, CodingKey { case device, config }
+    private enum Config: String, CodingKey { case brightness, volume, cBg }
+    private enum Device: String, CodingKey { case id, name, host, version, free_heap, net, has_key, mac, power }
     private enum Net: String, CodingKey { case sta_ssid, sta_ip }
     private enum Mac: String, CodingKey { case paired, name }
     private enum Power: String, CodingKey { case asleep }
 
     init(from decoder: Decoder) throws {
+        // A setting never changed is not in the config, and has the value the watch starts with.
+        let config = try? decoder.container(keyedBy: Keys.self).nestedContainer(keyedBy: Config.self, forKey: .config)
+        brightness = config?.lenient(.brightness) ?? 0.8
+        volume = config?.lenient(.volume) ?? 0.8
+        background = config?.lenient(.cBg) ?? "#000000"
         guard let device = try? decoder.container(keyedBy: Keys.self).nestedContainer(keyedBy: Device.self, forKey: .device) else { return }
         id = device.text(.id)
         name = device.lenient(.name)
+        host = device.lenient(.host)
         version = device.lenient(.version)
         freeHeap = device.lenient(.free_heap)
         hasKey = device.lenient(.has_key)
@@ -242,8 +255,10 @@ struct WatchReply: Decodable {
     var skills: [SkillSummary]?
     var code: String?
     var state: String?
+    var name: String?
+    var host: String?
 
-    private enum Keys: String, CodingKey { case chats, turns, skills, code, state }
+    private enum Keys: String, CodingKey { case chats, turns, skills, code, state, name, host }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
@@ -252,5 +267,7 @@ struct WatchReply: Decodable {
         skills = values.lenient(.skills)
         code = values.text(.code)
         state = values.lenient(.state)
+        name = values.lenient(.name)
+        host = values.lenient(.host)
     }
 }

@@ -19,13 +19,13 @@ extern "C" {
 const REPEAT: Duration = Duration::from_secs(120);
 
 fn info_of(shared: &Shared) -> Option<Info> {
-    let (ip, name) = {
+    let (ip, name, host) = {
         let n = shared.net.lock().unwrap();
-        (n.sta_ip.as_ref()?.parse::<Ipv4Addr>().ok()?, n.ap_ssid.clone())
+        (n.sta_ip.as_ref()?.parse::<Ipv4Addr>().ok()?, n.ap_ssid.clone(), n.host.clone())
     };
     let paired = shared.mac().is_some();
     Some(Info {
-        host: name.to_ascii_lowercase(),
+        host,
         instance: name,
         ip,
         port: 80,

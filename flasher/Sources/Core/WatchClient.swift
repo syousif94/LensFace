@@ -167,6 +167,24 @@ actor WatchClient {
         _ = try await call(address, path: "/api/action", post: ["sleep": asleep])
     }
 
+    // MARK: - Its settings
+
+    /// Changes settings of the face, by the names its setup page uses: `brightness` and `volume`
+    /// from 0 to 1, `cBg` as `#rrggbb`. With `saved` false the watch shows them without writing
+    /// them down, for a slider that is still moving; the next saved change keeps them too.
+    /// Any device on the network may ask this.
+    func configure(_ address: String, _ settings: [String: Any], saved: Bool = true) async throws {
+        _ = try await call(address, path: "/api/config", query: saved ? [] : [("try", "1")], post: settings)
+    }
+
+    /// Calls the watch something else; its hotspot and its `.local` address follow. A blank name
+    /// is the one it came with. Answers with the name and the address it has now. The failure's
+    /// status is 404 on firmware that cannot do this.
+    func rename(_ address: String, to name: String) async throws -> (name: String, host: String) {
+        let reply: WatchReply = try decoded(try await call(address, path: "/api/name", post: ["name": name]))
+        return (reply.name ?? name, reply.host ?? "")
+    }
+
     // MARK: - Firmware over Wi-Fi
 
     /// Sends an app image to the watch, which writes it to its spare partition, checks it, and

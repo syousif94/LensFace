@@ -29,6 +29,8 @@ pub struct Settings {
     pub ssid: String,
     pub pass: String,
     pub or_key: String,
+    /// What the user called this face; empty for the name it came with.
+    pub name: String,
     pub models: Models,
     pub memories: Memories,
     pub planner: Planner,
@@ -77,6 +79,7 @@ impl Store {
             ssid: Self::get_str(&nvs, "ssid"),
             pass: Self::get_str(&nvs, "pass"),
             or_key: Self::get_str(&nvs, "orkey"),
+            name: Self::get_str(&nvs, "name"),
             models: Models {
                 chat: Self::get_str(&nvs, "m_chat"),
                 stt: Self::get_str(&nvs, "m_stt"),
@@ -138,6 +141,17 @@ impl Store {
         nvs.remove("ssid")?;
         nvs.remove("pass")?;
         nvs.remove("chan")?;
+        Ok(())
+    }
+
+    /// Empty goes back to the name the face came with.
+    pub fn save_name(&self, name: &str) -> Result<()> {
+        let nvs = self.nvs.lock().unwrap();
+        if name.is_empty() {
+            nvs.remove("name")?;
+        } else {
+            nvs.set_str("name", name)?;
+        }
         Ok(())
     }
 

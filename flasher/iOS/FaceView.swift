@@ -8,6 +8,7 @@ struct FaceView: View {
     @ObservedObject var chats: ChatsModel
     @State private var question = ""
     @State private var showingConnection = false
+    @State private var showingSettings = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -40,6 +41,13 @@ struct FaceView: View {
             .navigationTitle(model.face?.name ?? "LensFace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Label("Settings", systemImage: "slider.horizontal.3")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingConnection = true
@@ -49,6 +57,7 @@ struct FaceView: View {
                 }
             }
             .sheet(isPresented: $showingConnection) { ConnectionView(model: model, screen: screen) }
+            .sheet(isPresented: $showingSettings) { FaceSettingsView(model: model) }
         }
     }
 

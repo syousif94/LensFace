@@ -2,7 +2,8 @@
 //! A link that drops is rejoined at once, then at growing intervals. The hotspot goes away once the
 //! face is on the saved network (unless it is set to stay) and whenever the screen sleeps.
 //!
-//! The hotspot is open (no password) and named `LensFace-XXXX` from the MAC. Its DHCP server hands
+//! The hotspot is open (no password) and has the face's name: `LensFace-XXXX` from the MAC, until
+//! the user calls it something else. Its DHCP server hands
 //! out the hotspot's own address as DNS, so the captive-portal DNS in `dns.rs` catches every lookup.
 
 use crate::state::{Cmd, NetCmd, Shared};
@@ -42,7 +43,8 @@ pub fn create(modem: Modem<'static>, sysloop: EspSystemEventLoop, nvs: EspDefaul
     Ok(BlockingWifi::wrap(wifi, sysloop)?)
 }
 
-pub fn ap_ssid(wifi: &Wifi) -> String {
+/// The name a face has until it is given another.
+fn default_name(wifi: &Wifi) -> String {
     let mac = wifi.wifi().ap_netif().get_mac().unwrap_or([0; 6]);
     format!("LensFace-{:02X}{:02X}", mac[4], mac[5])
 }
@@ -185,12 +187,13 @@ pub fn spawn(wifi: Arc<Mutex<Wifi>>, shared: Arc<Shared>, sysloop: EspSystemEven
         }
     })?;
     std::mem::forget((dropped, got_ip));
-    let ap = ap_ssid(&wifi.lock().unwrap());
+    let default = default_name(&wifi.lock().unwrap());
     {
         let mut n = shared.net.lock().unwrap();
-        n.ap_ssid = ap.clone();
+        n.default_name = default;
         n.ap_ip = AP_IP.to_string();
     }
+    shared.apply_name();
     std::thread::Builder::new().name("net".into()).stack_size(8192).spawn(move || {
         let mut first = true;
         let mut radio = Radio { max_sleep: None };
@@ -199,6 +202,8 @@ pub fn spawn(wifi: Arc<Mutex<Wifi>>, shared: Arc<Shared>, sysloop: EspSystemEven
                 let s = shared.settings.lock().unwrap();
                 (s.ssid.clone(), s.pass.clone(), s.channel)
             };
+            // read each time round: the face may have been renamed
+            let ap = shared.net.lock().unwrap().ap_ssid.clone();
             let mut online = bring_up(&wifi, &shared, &ap, &ssid, &pass, hint, first);
             first = false;
             if online {
@@ -217,6 +222,11 @@ pub fn spawn(wifi: Arc<Mutex<Wifi>>, shared: Arc<Shared>, sysloop: EspSystemEven
                 let wait = retry_at.map_or(idle, |t| t.saturating_duration_since(Instant::now()).min(idle));
                 match rx.recv_timeout(wait) {
                     Ok(NetCmd::Reconnect) => break,
+                    Ok(NetCmd::Renamed) => {
+                        // whoever renamed it is told so before the network goes away for a moment
+                        std::thread::sleep(Duration::from_millis(600));
+                        break;
+                    }
                     Ok(NetCmd::SaveMemories) => {
                         let m = shared.settings.lock().unwrap().memories.clone();
                         if let Err(e) = shared.store.save_memories(&m) {

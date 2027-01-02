@@ -48,7 +48,7 @@ use face_core::gesture::{Ev, Gesture};
 use face_core::canvas::Canvas;
 use face_core::lists::{Cards, ListUi, Row};
 use face_core::pager::PagerUi;
-use face_core::menu::{next_background, Menu, MenuInfo, MenuItem};
+use face_core::menu::{Act, Menu, MenuInfo, MenuItem};
 use face_core::planner::Due;
 use face_core::raster::Raster;
 use face_core::wifi_ui::{bars, Action, Net, WifiUi};
@@ -866,7 +866,7 @@ fn render_loop(
                 }
                 BtnEv::HoldA => {
                     menu.set_info(menu_info(&shared, &mut battery));
-                    menu.open(hud_on, face.cfg.palette().bg);
+                    menu.open(hud_on, &face.cfg);
                     screen = Screen::Menu;
                 }
                 _ => {}
@@ -891,7 +891,7 @@ fn render_loop(
                         Action::None => {}
                         Action::Scan => shared.net_cmd(NetCmd::Scan),
                         Action::Home if wifi_from_menu => {
-                            menu.refresh(hud_on, face.cfg.palette().bg);
+                            menu.refresh(hud_on, &face.cfg);
                             screen = Screen::Menu;
                         }
                         Action::Home => {
@@ -911,11 +911,43 @@ fn render_loop(
                 }
             }
             Screen::Menu => {
-                let item = menu.on_event(ev);
-                if bev == BtnEv::ClickA {
+                let act = menu.on_event(ev);
+                // the left button leaves the colour wheel first, then the menu
+                if bev == BtnEv::ClickA && !menu.back() {
                     screen = Screen::Face;
                     face.invalidate();
                 }
+                // a level follows the finger at once and is saved when the finger lifts
+                let keep = |key: &str, value: serde_json::Value| {
+                    if let Err(e) = shared.merge_face(serde_json::json!({ key: value })) {
+                        warn!("can't save {key}: {e}");
+                    }
+                };
+                let hundredths = |v: f32| serde_json::json!((v as f64 * 100.0).round() / 100.0);
+                let item = match act {
+                    Some(Act::Open(item)) => Some(item),
+                    Some(Act::Brightness(v, done)) => {
+                        face.cfg.brightness = v;
+                        if done {
+                            keep("brightness", hundredths(v));
+                        }
+                        None
+                    }
+                    Some(Act::Volume(v, done)) => {
+                        face.cfg.volume = v;
+                        if done {
+                            keep("volume", hundredths(v));
+                        }
+                        None
+                    }
+                    Some(Act::Background(c, done)) => {
+                        if done {
+                            keep("cBg", format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2).into());
+                        }
+                        None
+                    }
+                    None => None,
+                };
                 match item {
                     Some(MenuItem::Scripts) => {
                         let kept = library::catalog().scripts;
@@ -949,19 +981,12 @@ fn render_loop(
                             shared.net_cmd(NetCmd::Scan);
                         }
                     }
-                    Some(MenuItem::Background) => {
-                        let hex = next_background(face.cfg.palette().bg);
-                        match shared.merge_face(serde_json::json!({ "cBg": hex })) {
-                            Ok(()) => menu.refresh(hud_on, Rgb::parse(hex, Rgb::BLACK)),
-                            Err(e) => warn!("can't save the background: {e}"),
-                        }
-                    }
                     Some(MenuItem::Hud) => {
                         hud_on = !hud_on;
                         if !hud_on {
                             face.set_hud(Vec::new());
                         }
-                        menu.refresh(hud_on, face.cfg.palette().bg);
+                        menu.refresh(hud_on, &face.cfg);
                     }
                     Some(MenuItem::Update) => {
                         let online = shared.net.lock().unwrap().sta_ip.is_some();
@@ -973,7 +998,8 @@ fn render_loop(
                         }
                     }
                     Some(MenuItem::Restart) => esp_idf_svc::hal::reset::restart(),
-                    None => {}
+                    // the menu works these itself
+                    Some(MenuItem::Brightness | MenuItem::Volume | MenuItem::Background) | None => {}
                 }
             }
             Screen::Timers | Screen::Notes => {
@@ -995,7 +1021,7 @@ fn render_loop(
                     face.invalidate();
                 } else if matches!(bev, BtnEv::ClickA | BtnEv::HoldA) {
                     menu.set_info(menu_info(&shared, &mut battery));
-                    menu.refresh(hud_on, face.cfg.palette().bg);
+                    menu.refresh(hud_on, &face.cfg);
                     screen = Screen::Menu;
                 }
             }

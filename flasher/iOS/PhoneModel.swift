@@ -59,6 +59,8 @@ final class PhoneModel: ObservableObject, WatchLink {
     @Published private(set) var canControl: Bool?
     /// Something that went wrong, in words for the user.
     @Published var notice: String?
+    /// Why the watch did not take a change of its settings.
+    @Published private(set) var settingsProblem: String?
     @Published var useICloud: Bool {
         didSet {
             guard useICloud != oldValue else { return }
@@ -94,6 +96,11 @@ final class PhoneModel: ObservableObject, WatchLink {
     private var refusedToken: String?
     private var pairingTask: Task<Void, Never>?
     private var timer: Timer?
+    /// Settings to show on the watch now, and those to have it write down afterwards.
+    private var shown: [String: Any] = [:]
+    private var unsaved: [String: Any] = [:]
+    private var showing = false
+    private var saving: Task<Void, Never>?
 
     private init() {
         defaults.register(defaults: [Keys.useICloud: true])
@@ -194,6 +201,11 @@ final class PhoneModel: ObservableObject, WatchLink {
         }
         reachable = true
         watchState = state
+        // It may have been renamed, here or on its setup page.
+        if let name = state.name, !name.isEmpty, name != self.face?.name {
+            self.face?.name = name
+            keep()
+        }
     }
 
     // MARK: - Where the pairing comes from
@@ -391,6 +403,58 @@ final class PhoneModel: ObservableObject, WatchLink {
         Task {
             try? await client.sleep(address, asleep)
             await check()
+        }
+    }
+
+    // MARK: - Its settings
+
+    /// Changes settings of the face (see `WatchClient.configure`). The watch shows each change
+    /// as it is made and writes them down half a second after the last one, so a slider that is
+    /// being dragged does not wear its memory.
+    func adjust(_ key: String, to value: Any) {
+        guard let address = face?.address, !address.isEmpty else { return }
+        (shown[key], unsaved[key]) = (value, value)
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            let settings = unsaved
+            unsaved = [:]
+            do {
+                try await client.configure(address, settings)
+                settingsProblem = nil
+                await check()
+            } catch {
+                settingsProblem = error.localizedDescription
+            }
+        }
+        guard !showing else { return }
+        showing = true
+        Task {
+            // One call at a time, each with whatever changed since the one before.
+            while !shown.isEmpty {
+                let settings = shown
+                shown = [:]
+                try? await client.configure(address, settings, saved: false)
+            }
+            showing = false
+        }
+    }
+
+    /// Whether a change is still on its way to the watch, so what it reports is not yet the truth.
+    var adjusting: Bool { showing || !unsaved.isEmpty }
+
+    /// Calls the watch something else. Its hotspot and its `.local` address take the name too,
+    /// and it leaves the network for a moment to do so. Returns the address it answers to now.
+    func rename(to name: String) async throws -> String {
+        guard let address = face?.address, !address.isEmpty else { throw WatchFailure(message: "The watch is not on this network.") }
+        do {
+            let now = try await client.rename(address, to: name)
+            face?.name = now.name
+            keep()
+            return now.host
+        } catch let failure as WatchFailure where failure.status == 404 {
+            throw WatchFailure(message: "Update the watch's firmware to rename it from here.", status: 404)
         }
     }
 

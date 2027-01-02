@@ -47,6 +47,31 @@ impl Info {
     }
 }
 
+/// The longest name a face can be given, in bytes: what a Wi-Fi network's name may be.
+pub const NAME_MAX: usize = 32;
+
+/// A name a face can go by, with the spaces around it gone: 1 to [`NAME_MAX`] bytes, none of
+/// them a control character, and no dot, which would split its Bonjour name in two.
+pub fn face_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && name.len() <= NAME_MAX && !name.chars().any(|c| c.is_control() || c == '.')).then_some(name)
+}
+
+/// The host name a face called `name` answers to, without ".local": its letters and digits in
+/// lower case, with one dash for each run of anything else. `None` when nothing is left.
+pub fn host_of(name: &str) -> Option<String> {
+    let mut host = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            host.push(c.to_ascii_lowercase());
+        } else if !host.is_empty() && !host.ends_with('-') {
+            host.push('-');
+        }
+    }
+    let host = host.trim_end_matches('-');
+    (!host.is_empty()).then(|| String::from(host))
+}
+
 fn name(out: &mut Vec<u8>, dotted: &str) {
     for label in dotted.split('.').filter(|l| !l.is_empty()) {
         let label = &label.as_bytes()[..label.len().min(63)];
@@ -223,6 +248,21 @@ mod tests {
         }
         assert_eq!(at, msg.len());
         out
+    }
+
+    #[test]
+    fn names_become_host_names() {
+        assert_eq!(host_of("LensFace-1A2B").as_deref(), Some("lensface-1a2b"));
+        assert_eq!(host_of("Sammy's Face!").as_deref(), Some("sammy-s-face"));
+        assert_eq!(host_of("  Desk   Buddy 2 ").as_deref(), Some("desk-buddy-2"));
+        assert_eq!(host_of("Zoë").as_deref(), Some("zo"));
+        assert_eq!(host_of("日本"), None);
+        assert_eq!(face_name("  Desk Buddy "), Some("Desk Buddy"));
+        assert_eq!(face_name(""), None);
+        assert_eq!(face_name("a.b"), None);
+        assert_eq!(face_name("line\nbreak"), None);
+        assert_eq!(face_name(&"x".repeat(NAME_MAX)).map(str::len), Some(NAME_MAX));
+        assert_eq!(face_name(&"x".repeat(NAME_MAX + 1)), None);
     }
 
     #[test]

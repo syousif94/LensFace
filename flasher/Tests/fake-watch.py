@@ -119,6 +119,12 @@ def pairing_code(token):
     return "%04d" % (value % 10000)
 
 
+def host_of(name):
+    """The host name the watch answers to: letters and digits in lower case, dashes between."""
+    words = "".join(c.lower() if c.isascii() and c.isalnum() else " " for c in name).split()
+    return "-".join(words) or "lensface"
+
+
 class Watch:
     def __init__(self, state_file, decline, asleep=False, old=False):
         self.state_file = state_file
@@ -130,6 +136,8 @@ class Watch:
         self.started = time.time()
         self.asked = None       # {"text", "at"}: a question typed on the Mac, being answered
         self.lines = ["boot: LensFace %s" % VERSION, "wifi: joined Pretend Wi-Fi", "web: listening on port 80"]
+        self.name = "LensFace (pretend)"
+        self.config = {"brightness": 0.8, "volume": 0.8, "cBg": "#000000"}
         self.paired = None      # {"name", "host", "port", "token"}
         self.asking = None      # the same, plus "at"
         self.declined = None    # the token that was turned down
@@ -256,9 +264,9 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(page)
         elif url.path == "/api/state":
             self.answer({
-                "config": {"brightness": 80},
+                "config": watch.config,
                 "device": {
-                    "id": WATCH_ID, "name": "LensFace (pretend)", "version": watch.version, "free_heap": 123456,
+                    "id": WATCH_ID, "name": watch.name, "host": host_of(watch.name) + ".local", "version": watch.version, "free_heap": 123456,
                     "net": {"sta_ssid": "Pretend Wi-Fi", "sta_ip": "127.0.0.1", "ap": False},
                     "power": {"asleep": watch.asleep, "now": None, "last_sleep": None},
                     "has_key": True, "models": {"chat": "some/model"}, "update": {"available": False},
@@ -358,6 +366,18 @@ class Handler(BaseHTTPRequestHandler):
             code = pairing_code(body["token"])
             print("pairing asked by %s at %s:%s; the screen shows %s" % (body["name"], body["host"], body["port"], code))
             return self.answer({"ok": True, "code": code})
+        if path == "/api/config":
+            watch.config.update(body)
+            tried = "try" in urllib.parse.urlsplit(self.path).query
+            print("%s %s" % ("showing" if tried else "saved", json.dumps(body, sort_keys=True)))
+            return self.answer({"ok": True})
+        if path == "/api/name" and not watch.old:
+            name = str(body.get("name", "")).strip() or "LensFace (pretend)"
+            if len(name.encode()) > 32 or "." in name:
+                return self.fail(400, "The name must be 1 to 32 characters, with no dot in it")
+            watch.name = name
+            print("renamed to %s, at %s.local" % (name, host_of(name)))
+            return self.answer({"ok": True, "name": name, "host": host_of(name) + ".local"})
         if path == "/api/action":
             if "sleep" in body:
                 watch.asleep = bool(body["sleep"])

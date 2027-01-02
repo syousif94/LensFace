@@ -37,6 +37,7 @@
 		738DDBE5E8E04CB84C828DE1 /* WiFiInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A3AC20922B41D92BE7E6D1 /* WiFiInstall.swift */; };
 		74F442321DD53D6BCFCE600C /* WatchClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5041E401DF235AB935F980F2 /* WatchClient.swift */; };
 		76A19402141D7AE7C2B8EFCB /* CommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5103E2D6D8A4F6845209023 /* CommandRunner.swift */; };
+		78510C9A902E8E9871F92030 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 919D896C5DDAF83C384BAEAD /* SettingsView.swift */; };
 		7EEE0429AAEF7529EF072E2E /* MacLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23137E1710A24E52CEBFEB90 /* MacLink.swift */; };
 		843BEA3287EE8511B4493693 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBC2050DCC3485041C4F6A17 /* MenuBarView.swift */; };
 		8FD7297551233197E34733E4 /* WatchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86A491000462445D198323E7 /* WatchModels.swift */; };
@@ -95,6 +96,7 @@
 		86A491000462445D198323E7 /* WatchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModels.swift; sourceTree = "<group>"; };
 		8C252CC6567A15E4B0D9F229 /* WatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchView.swift; sourceTree = "<group>"; };
 		8E364AE793B08EF3C5F41D77 /* LensFace.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LensFace.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		919D896C5DDAF83C384BAEAD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		967F998291270F4CD3859F84 /* ApprovalNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalNotifications.swift; sourceTree = "<group>"; };
 		96EFAD560C444D7D13DB0F4D /* MacService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacService.swift; sourceTree = "<group>"; };
 		9A33410FB052E270661891F2 /* PairingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingFlow.swift; sourceTree = "<group>"; };
@@ -174,6 +176,7 @@
 				C7BF76E31930E794E137732D /* LensFaceApp.swift */,
 				C709387252FB63DE357FFE3C /* PhoneModel.swift */,
 				9D0F490E33FBF6929C3A5576 /* ScriptsView.swift */,
+				919D896C5DDAF83C384BAEAD /* SettingsView.swift */,
 				46599AD9F194C2D6D2D8AF74 /* SetupView.swift */,
 				08DA219134564D1421E08625 /* SkillsView.swift */,
 			);
@@ -374,6 +377,7 @@
 				1264802C78E35F17E5FACEB0 /* Platform.swift in Sources */,
 				25E03B4D32C9FA24AFA38C70 /* ScreenFrame.swift in Sources */,
 				13E9A2B57C7D0386A4C8A14A /* ScriptsView.swift in Sources */,
+				78510C9A902E8E9871F92030 /* SettingsView.swift in Sources */,
 				AEF050C5364A9F694D4B8030 /* SetupView.swift in Sources */,
 				DDF1DB944E1AF94B98371CBC /* SharedFace.swift in Sources */,
 				6E030CB6230B4BE72783C233 /* SkillsView.swift in Sources */,

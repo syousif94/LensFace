@@ -180,7 +180,7 @@ fn main() {
 
         use face_core::menu::{Menu, MenuInfo};
         let mut menu = Menu::new();
-        menu.open(false, cfg.palette().bg);
+        menu.open(false, &cfg);
         menu.set_info(MenuInfo { battery: "80%".into(), power: "On battery, 4.02 V".into(), ip: "192.168.100.142".into(), update: "Version 0.2.2".into(), scripts: "2 saved".into(), history: "5 chats".into() });
         menu.render(&mut frame, &mut ras);
         save(&frame, &out.join("52_menu.png"));
@@ -189,6 +189,31 @@ fn main() {
             menu.render(&mut frame, &mut ras);
             save(&frame, &out.join(format!("{name}.png")));
         }
+        // the sliders with a finger on the brightness, then the colour wheel
+        let turn = |menu: &mut Menu| {
+            menu.on_event(Ev::Drag { x0: 40.0, y0: 233.0, dx: -40.0, dy: 0.0 });
+            menu.on_event(Ev::Release { vx: -900.0, vy: 0.0 });
+            for _ in 0..60 {
+                menu.update(1.0 / 30.0);
+            }
+        };
+        menu.open(false, &cfg);
+        turn(&mut menu);
+        menu.on_event(Ev::Drag { x0: 300.0, y0: 150.0, dx: -110.0, dy: 0.0 });
+        menu.on_event(Ev::Release { vx: 0.0, vy: 0.0 });
+        menu.render(&mut frame, &mut ras);
+        save(&frame, &out.join("56_menu_sliders.png"));
+        turn(&mut menu);
+        menu.on_event(Ev::Tap { x: 233.0, y: 300.0 });
+        menu.render(&mut frame, &mut ras);
+        save(&frame, &out.join("56_menu_wheel_black.png"));
+        menu.on_event(Ev::Tap { x: 170.0, y: 150.0 });
+        menu.on_event(Ev::Tap { x: 290.0, y: 370.0 });
+        menu.render(&mut frame, &mut ras);
+        save(&frame, &out.join("56_menu_wheel.png"));
+        menu.back();
+        menu.render(&mut frame, &mut ras);
+        save(&frame, &out.join("56_menu_background.png"));
 
         use face_core::lists::ListUi;
         use face_core::planner::Planner;

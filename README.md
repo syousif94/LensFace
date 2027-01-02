@@ -81,6 +81,9 @@ LensFace shows the face's screen on an iPhone or iPad, a few times a second, and
   lifts, and the face plays it as it was made. Under it are the face's two buttons; holding *Left* is holding
   the left button. A field at the bottom sends a typed question, which the face answers aloud. A sleeping
   face has a *Wake* button.
+* **Settings** (the sliders button on the Face tab): the screen's brightness and the speaker's volume, as
+  wide sliders that a finger drags sideways, the colour behind the face, in the system's colour picker, and
+  the face's [name](#its-name). The face follows a slider as it moves and saves where it stops.
 * **Chats**, **Scripts** and **Skills**: as in LensFlash. Chats are copied to the iPhone; scripts can be
   started, stopped, changed and added; skills changed and added.
 
@@ -130,6 +133,20 @@ the renderer is too slow without optimisation.
 A face flashed before version 0.2.0 has to be flashed over USB once more: updates over Wi-Fi need two
 app partitions, and a partition table can only be changed over USB. Its settings are kept.
 
+## Its name
+
+A face is called `LensFace-` and the last four digits of its address until you rename it, in LensFace on
+the iPhone (*Settings*) or under *More settings ▸ Device* on the setup page. The name can be up to 32
+characters, with no dot. Three things take it:
+
+* the setup hotspot, which is called exactly that;
+* the name LensFlash and LensFace list it by (its Bonjour name);
+* its address on your network, which is the name in lower case with a dash for each run of anything that
+  isn't a letter or a digit, and `.local` after it: *Desk Buddy* answers at `http://desk-buddy.local`.
+
+The face leaves the network for a moment to take the new name. Saving a blank name goes back to the one it
+came with. The pairing with the Mac is not affected: the apps know a face by its id, not its name.
+
 ## Updates
 
 The face never looks for updates by itself. Hold the left button for the menu, swipe to the second page
@@ -148,7 +165,7 @@ The repository in `firmware/src/ota.rs` (`REPO`) is where faces look, so change 
 
 ## First boot
 
-1. The face powers up and shows **"Set me up · Join Wi-Fi LensFace-XXXX"**.
+1. The face powers up and shows **"Set me up · Join Wi-Fi LensFace-XXXX"** (its name until you [give it another](#its-name)).
 2. Join that open network from your phone. The captive portal should pop up the setup page. If it doesn't, browse to `http://192.168.71.1/`.
 3. **Wi-Fi**: Scan, pick your network, enter the password, *Save & connect*. The face shows the new address (e.g. `http://192.168.1.42`). Open that from any device on your network.
 4. **OpenRouter**: paste your key and press *Save & check key* (it's validated with `GET /api/v1/key`). Then *Load models*: the face fetches the chat (`output_modalities=text`), speech-to-text (`transcription`) and text-to-speech (`speech`) lists, and you pick one of each, plus a voice, and press *Save models*. Anything left unset uses a default, so a key is enough to start talking. *Icons* is the exception: it lists the image models (`image`), and until you pick one, scripts have no icons.
@@ -174,7 +191,13 @@ updates the face live and is saved in flash. *Download config* / *Load config* m
 The menu has large buttons on pages that follow your finger; swipe sideways to turn them. The first page has
 *Scripts* (tap one to run it) and *History* (the last chats, to scroll through). The last page
 shows the battery level, power source and voltage (the board has no current sensor, so not the draw), and
-the Wi-Fi address. Tap *Background* to step through the background colours; the choice is saved.
+the Wi-Fi address.
+
+The second page has *Brightness* and *Volume* as wide sliders, filled from the left: drag a finger sideways
+along one, or tap where the level should be. The screen and the speaker follow as you drag, and the level is
+saved when the finger lifts. (To turn the page from there, swipe beside the sliders or between them.)
+*Background* opens a colour wheel, with the hue around it and paler colours towards the middle, over a slider
+from black to that colour; the left button goes back to the menu.
 
 Hold a finger on the face to see your notes and reminders, one to a page; swipe sideways to turn them, and up or down when a long one runs past its card.
 While a timer runs, an orange pill under the clock counts down the one that ends first; tap it for the
@@ -327,8 +350,9 @@ stand-ins for the hardware and saves the frame it drew.
 
 | Method | Path | Body / query |
 |---|---|---|
-| GET | `/api/state` | → `{config, device:{net, has_key, key_hint, models, version, update:{phase, latest, percent, error}, free_heap, power:{asleep, now, last_sleep}}}` |
-| POST | `/api/config` | face config object, merged into the saved one |
+| GET | `/api/state` | → `{config, device:{name, host, net, has_key, key_hint, models, version, update:{phase, latest, percent, error}, free_heap, power:{asleep, now, last_sleep}}}` |
+| POST | `/api/config` | face config object, merged into the saved one; with `?try=1` it is shown but not saved, until the next change that is |
+| POST | `/api/name` | `{name}` → `{name, host}`: what the face is called (see [Its name](#its-name)); blank for the name it came with |
 | POST | `/api/action` | any of `{"sleep":true}`, `{"expr":"happy"}`, `{"overlay":"loading"}`, `{"listen":true}`, `{"speak":"hi"}`, `{"stop":true}`, `{"loading":"text"}`, `{"alert":{"title","body","secs"}}` |
 | GET | `/api/scan` | → `[{ssid, rssi, secure}]` |
 | POST | `/api/wifi` · `/api/wifi/forget` | `{ssid, pass}` |
