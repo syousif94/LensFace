@@ -8,8 +8,8 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-/// The tasks whose memory comes from PSRAM: a running script, and one being checked.
-static TASKS: [AtomicPtr<c_void>; 3] = [AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut()), AtomicPtr::new(null_mut())];
+/// The tasks whose memory comes from PSRAM: a running script, one being checked, and the one that draws icons.
+static TASKS: [AtomicPtr<c_void>; 4] = [const { AtomicPtr::new(null_mut()) }; 4];
 /// What `malloc` aligns to on this chip.
 const ALIGN: usize = 4;
 

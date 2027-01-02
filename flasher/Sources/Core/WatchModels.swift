@@ -158,15 +158,39 @@ struct ScriptSummary: Decodable, Equatable, Identifiable {
     var name: String
     var description: String
     var bytes: Int
+    /// The size of the script's icon in bytes, which changes when a new one is drawn; 0 without one.
+    var icon: Int
     var id: String { name }
 
-    private enum Keys: String, CodingKey { case name, description, bytes }
+    private enum Keys: String, CodingKey { case name, description, bytes, icon }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
         name = try values.decode(String.self, forKey: .name)
         description = values.lenient(.description) ?? ""
         bytes = values.lenient(.bytes) ?? 0
+        icon = values.lenient(.icon) ?? 0
+    }
+}
+
+/// What the watch says about drawing icons for scripts.
+struct ScriptIcons: Decodable, Equatable {
+    /// An image model is chosen on the watch's setup page, so it can draw icons.
+    var model = false
+    /// The scripts whose icon is being drawn or waits its turn.
+    var drawing: [String] = []
+    /// Why the last icon was not drawn.
+    var error: String?
+
+    private enum Keys: String, CodingKey { case model, drawing, error }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Keys.self)
+        model = values.lenient(.model) ?? false
+        drawing = values.lenient(.drawing) ?? []
+        error = values.lenient(.error)
     }
 }
 
@@ -176,8 +200,9 @@ struct ScriptList: Decodable, Equatable {
     var running: String?
     var error: String?
     var log: [String] = []
+    var icons = ScriptIcons()
 
-    private enum Keys: String, CodingKey { case scripts, running, error, log }
+    private enum Keys: String, CodingKey { case scripts, running, error, log, icons }
 
     init() {}
 
@@ -187,6 +212,7 @@ struct ScriptList: Decodable, Equatable {
         running = values.lenient(.running)
         error = values.lenient(.error)
         log = values.lenient(.log) ?? []
+        icons = values.lenient(.icons) ?? ScriptIcons()
     }
 }
 

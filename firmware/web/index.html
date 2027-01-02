@@ -159,6 +159,7 @@ details.more[open]>summary{margin-bottom:8px;color:var(--ink)}
       <div class="pair"><label for="mStt">Listen</label><select id="mStt"></select></div>
       <div class="pair"><label for="mTts">Speak</label><select id="mTts"></select></div>
       <div class="pair"><label for="mVoice">Voice</label><select id="mVoice"><option value="">Default</option></select></div>
+      <div class="pair"><label for="mImage">Icons</label><select id="mImage" title="Draws an icon for each script. Without one, scripts show their first letter."><option value="">None</option></select></div>
       <div class="btns"><button id="mLoad">Load list</button><button class="pri" id="mSave">Save</button></div>
       <div class="status" id="mstat" role="status"></div>
     </div>
@@ -820,7 +821,7 @@ function applyCfg(c){
   if (typeof c.expr==='string' && EXPR[c.expr]) setExpr(c.expr);
 }
 const DEFAULTS = getCfg();
-const NOT_CFG = ['pitch','yaw','roll','file','ssid','wpass','orkey','mFilter','nets','mChat','mStt','mTts','mVoice','afile'];
+const NOT_CFG = ['pitch','yaw','roll','file','ssid','wpass','orkey','mFilter','nets','mChat','mStt','mTts','mVoice','mImage','afile'];
 function scheduleSave(){
   if (!loaded || !online) return;
   clearTimeout(scheduleSave.t);
@@ -904,7 +905,7 @@ async function refresh(first){
     if (first){
       if (s.config && Object.keys(s.config).length) applyCfg(s.config);
       const m = s.device.models || {};
-      keepSel('mChat', m.chat); keepSel('mStt', m.stt); keepSel('mTts', m.tts); keepSel('mVoice', m.voice);
+      keepSel('mChat', m.chat); keepSel('mStt', m.stt); keepSel('mTts', m.tts); keepSel('mVoice', m.voice); keepSel('mImage', m.image);
       stat('orstat', s.device.has_key ? 'Key saved (' + s.device.key_hint + ')' : 'No key');
       if (s.device.net && s.device.net.sta_ssid){ $('ssid').value = s.device.net.sta_ssid; savedSsid = s.device.net.sta_ssid; passHint(); }
     }
@@ -965,15 +966,17 @@ $('orsave').onclick = async () => {
 };
 $('orclear').onclick = async () => { try { await post('/api/openrouter/key', {key:''}); stat('orstat', 'Key removed'); } catch(e){ stat('orstat', e.message, true); } };
 
-const MODELS = {chat: [], stt: [], tts: []};
-const SEL = {chat: 'mChat', stt: 'mStt', tts: 'mTts'};
+const MODELS = {chat: [], stt: [], tts: [], image: []};
+const SEL = {chat: 'mChat', stt: 'mStt', tts: 'mTts', image: 'mImage'};
 function keepSel(id, v){ const s=$(id); if (v && ![...s.options].some(o=>o.value===v)){ const o=document.createElement('option'); o.value=v; o.textContent=v; s.appendChild(o); } if (v) s.value = v; }
 const price = m => (m.in_per_m != null && m.in_per_m > 0) ? ' · $' + m.in_per_m.toFixed(2) + '/M in' : (m.in_per_m === 0 ? ' · free' : '');
 function fill(kind){
   const id = SEL[kind], s = $(id), cur = s.value;
   const f = kind === 'chat' ? $('mFilter').value.trim().toLowerCase() : '';
   const list = MODELS[kind].filter(m => !f || m.id.toLowerCase().includes(f) || m.name.toLowerCase().includes(f));
-  s.innerHTML = '<option value="">' + (MODELS[kind].length ? 'Choose (' + list.length + ' shown)' : 'Load models first') + '</option>';
+  // icons are the one thing that can be left off
+  const none = kind === 'image' ? 'None' : (MODELS[kind].length ? 'Choose (' + list.length + ' shown)' : 'Load models first');
+  s.innerHTML = '<option value="">' + none + '</option>';
   for (const m of list.slice(0, 400)){ const o=document.createElement('option'); o.value=m.id; o.textContent=m.name + ' — ' + m.id + price(m); s.appendChild(o); }
   keepSel(id, cur);
 }
@@ -992,16 +995,16 @@ async function loadVoices(keep){
 }
 $('mTts').addEventListener('change', () => loadVoices(false));
 $('mLoad').onclick = async () => {
-  for (const kind of ['chat','stt','tts']){
-    stat('mstat', 'Loading ' + {chat:'chat', stt:'speech-to-text', tts:'text-to-speech'}[kind] + ' models...');
+  for (const kind of ['chat','stt','tts','image']){
+    stat('mstat', 'Loading ' + {chat:'chat', stt:'speech-to-text', tts:'text-to-speech', image:'image'}[kind] + ' models...');
     try { MODELS[kind] = (await api('/api/openrouter/models?kind=' + kind)).models || []; fill(kind); }
     catch(e){ return stat('mstat', e.message, true); }
   }
-  stat('mstat', MODELS.chat.length + ' chat, ' + MODELS.stt.length + ' speech-to-text and ' + MODELS.tts.length + ' text-to-speech models');
+  stat('mstat', MODELS.chat.length + ' chat, ' + MODELS.stt.length + ' speech-to-text, ' + MODELS.tts.length + ' text-to-speech and ' + MODELS.image.length + ' image models');
   loadVoices(true);
 };
 $('mSave').onclick = async () => {
-  try { await post('/api/openrouter/models', {chat: $('mChat').value, stt: $('mStt').value, tts: $('mTts').value, voice: $('mVoice').value}); stat('mstat', 'Models saved'); }
+  try { await post('/api/openrouter/models', {chat: $('mChat').value, stt: $('mStt').value, tts: $('mTts').value, voice: $('mVoice').value, image: $('mImage').value}); stat('mstat', 'Models saved'); }
   catch(e){ stat('mstat', e.message, true); }
 };
 

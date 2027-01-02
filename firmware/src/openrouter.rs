@@ -4,6 +4,7 @@
 //! * chat → `text`          (normal text models, used via /chat/completions)
 //! * stt  → `transcription` (speech-to-text models for /audio/transcriptions)
 //! * tts  → `speech`        (text-to-speech models for /audio/speech)
+//! * image → `image`        (image models for /images, which draw the scripts' icons)
 //!
 //! The catalogue can be a few MB of JSON, so the body is read into PSRAM and only `id`, `name`,
 //! `context_length` and prices are kept.
@@ -23,6 +24,8 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// OpenRouter sends keep-alives while a model works, so a longer silence means the connection died.
 const STREAM_SILENCE: Duration = Duration::from_secs(45);
+/// An image model can take well over a minute to answer.
+const PICTURE_WAIT: Duration = Duration::from_secs(240);
 
 // Used for whatever hasn't been picked on the setup page.
 pub const DEFAULT_CHAT: &str = "anthropic/claude-haiku-5.5";
@@ -35,6 +38,7 @@ pub enum Kind {
     Chat,
     Stt,
     Tts,
+    Image,
 }
 
 impl Kind {
@@ -43,6 +47,7 @@ impl Kind {
             "chat" => Kind::Chat,
             "stt" => Kind::Stt,
             "tts" => Kind::Tts,
+            "image" => Kind::Image,
             _ => return None,
         })
     }
@@ -51,6 +56,7 @@ impl Kind {
             Kind::Chat => "text",
             Kind::Stt => "transcription",
             Kind::Tts => "speech",
+            Kind::Image => "image",
         }
     }
 }
@@ -85,9 +91,14 @@ struct RawList {
 }
 
 fn connect() -> Result<EspHttpConnection> {
+    connect_for(TIMEOUT)
+}
+
+/// A connection that waits `timeout` for each piece of the answer.
+fn connect_for(timeout: Duration) -> Result<EspHttpConnection> {
     Ok(EspHttpConnection::new(&Configuration {
         crt_bundle_attach: Some(esp_idf_svc::sys::esp_crt_bundle_attach),
-        timeout: Some(TIMEOUT),
+        timeout: Some(timeout),
         buffer_size: Some(4096),
         buffer_size_tx: Some(1024),
         ..Default::default()
@@ -160,6 +171,48 @@ pub fn request(method: &str, url: &str, body: &[u8], max: usize) -> Result<(u16,
         }
         reply.extend_from_slice(&buf[..n]);
     }
+}
+
+/// The body of a reply, for code that reads with `std::io`.
+struct Body<'a>(&'a mut EspHttpConnection);
+
+impl std::io::Read for Body<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf).map_err(|e| std::io::Error::other(format!("{e:?}")))
+    }
+}
+
+/// Ask an image model for one square picture of `prompt`, and give the reply to `take` as it arrives:
+/// JSON with the picture inside, which can be several megabytes. `plain` leaves out everything but
+/// the model and the prompt, for a model that refuses the rest.
+pub fn picture<T>(key: &str, model: &str, prompt: &str, plain: bool, take: impl FnOnce(&mut dyn std::io::Read) -> Result<T>) -> Result<T> {
+    let mut body = json!({ "model": model, "prompt": prompt });
+    if !plain {
+        // an icon is shown small, so the cheapest picture does
+        body["aspect_ratio"] = "1:1".into();
+        body["quality"] = "low".into();
+        body["output_format"] = "png".into();
+    }
+    let body = serde_json::to_vec(&body)?;
+    let mut conn = connect_for(PICTURE_WAIT)?;
+    let (auth, len) = (format!("Bearer {key}"), body.len().to_string());
+    let headers = [
+        ("Authorization", auth.as_str()),
+        ("Content-Type", "application/json"),
+        ("Content-Length", len.as_str()),
+        ("HTTP-Referer", "https://github.com/syousif94/LensFace"),
+        ("X-Title", "LensFace"),
+    ];
+    conn.initiate_request(Method::Post, &format!("{BASE}/images"), &headers).map_err(|e| anyhow!("Can't reach OpenRouter ({e})"))?;
+    for piece in body.chunks(2048) {
+        conn.write_all(piece)?;
+    }
+    conn.initiate_response().map_err(|e| anyhow!("Can't reach OpenRouter ({e})"))?;
+    let status = conn.status();
+    if status != 200 {
+        return Err(ApiError::new(status, &read_all(&mut conn)?).into());
+    }
+    take(&mut Body(&mut conn))
 }
 
 /// A request OpenRouter answered with an error.

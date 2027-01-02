@@ -167,6 +167,9 @@ struct ManagerChecks {
         check(scripts?.scripts.map(\.name) == ["blink"] && scripts?.running == nil && scripts?.error == nil && scripts?.log == ["line"], "the script list is read while nothing runs")
         let busy: ScriptList? = decode(#"{"ok":true,"scripts":[],"running":"blink","error":"line 3: oops"}"#)
         check(busy?.running == "blink" && busy?.error == "line 3: oops" && busy?.log == [], "and while a script runs")
+        check(scripts?.scripts.first?.icon == 0 && scripts?.icons == ScriptIcons(), "a watch that knows no icons has none")
+        let drawn: ScriptList? = decode(#"{"ok":true,"scripts":[{"name":"blink","description":"Blink","bytes":120,"icon":5120}],"icons":{"model":true,"drawing":["dice"],"error":"No icon for dice: out of credit"}}"#)
+        check(drawn?.scripts.first?.icon == 5120 && drawn?.icons.model == true && drawn?.icons.drawing == ["dice"] && drawn?.icons.error == "No icon for dice: out of credit", "the icons and what is being drawn are read")
         let script: Script? = decode(#"{"ok":true,"name":"blink","description":"Blink","code":"loop { }"}"#)
         check(script == Script(name: "blink", description: "Blink", code: "loop { }"), "a script is read")
 
@@ -618,6 +621,17 @@ struct ManagerChecks {
             print("saving a broken script: \(failure.message)")
         }
         try await client.save(Script(name: "check-script", description: "fine", code: "loop { beep(); }"), on: address, token: token)
+        let blink = try await client.scriptIcon(address, token: token, name: "blink")
+        check(blink.starts(with: [0x89, 0x50, 0x4E, 0x47]), "a script's icon is a PNG")
+        let saved = try await client.scripts(address, token: token)
+        check(saved.icons.drawing.contains("check-script") && saved.scripts.first { $0.name == "check-script" }?.icon == 0, "a new script waits for its icon")
+        try await client.drawScriptIcon(address, token: token, name: "check-script", idea: "a bell")
+        do {
+            _ = try await client.scriptIcon(address, token: token, name: "check-script")
+            check(false, "an icon that is not drawn yet must be missing")
+        } catch let failure as WatchFailure {
+            check(failure.status == 404, "a script without an icon answers 404")
+        }
         try await client.runScript(address, token: token, name: "check-script")
         let running = try await client.scripts(address, token: token)
         check(running.running == "check-script", "the script runs")

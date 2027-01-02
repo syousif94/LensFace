@@ -1,4 +1,5 @@
-//! What is kept in files: the chats, and the skills and scripts the assistant or the Mac app wrote.
+//! What is kept in files: the chats, the skills and scripts the assistant or the Mac app wrote, and the
+//! scripts' icons.
 //!
 //! A skill is instructions the assistant reads when a task calls for them; only its name and one-line
 //! description are in every request. A script is a program for `lens-script`. Both are named with
@@ -190,8 +191,30 @@ pub fn remove_script(name: &str) -> Result<()> {
     let i = c.scripts.iter().position(|s| s.0 == name).ok_or_else(|| anyhow!("there is no script called {name}"))?;
     disk::remove(&format!("scripts/{name}.json"))?;
     let _ = disk::remove(&format!("data/{name}.json"));
+    let _ = disk::remove(&format!("icons/{name}.png"));
     c.scripts.remove(i);
+    drop(c);
+    crate::icons::forget(&name);
     Ok(())
+}
+
+/// A script's icon, as the PNG it is kept as.
+pub fn icon(name: &str) -> Option<Vec<u8>> {
+    disk::read(&format!("icons/{}.png", name_of(name).ok()?))
+}
+
+/// The scripts that have an icon, and its size in bytes.
+pub fn icons() -> Vec<(String, u64)> {
+    disk::list("icons").into_iter().filter_map(|(file, size)| Some((file.strip_suffix(".png")?.to_string(), size))).collect()
+}
+
+/// Keep an icon for a script, if the script is still there.
+pub fn save_icon(name: &str, png: Vec<u8>) -> Result<()> {
+    let c = CATALOG.lock().unwrap();
+    if !c.scripts.iter().any(|s| s.0 == name) {
+        bail!("there is no script called {name}");
+    }
+    disk::write(&format!("icons/{name}.png"), png)
 }
 
 /// What a script saved under `key`, as JSON.

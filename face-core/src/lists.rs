@@ -8,7 +8,7 @@ use u8g2_fonts::{fonts, FontRenderer};
 use crate::config::Rgb;
 use crate::gesture::Ev;
 use crate::planner::Key;
-use crate::raster::{Frame, Paint, Raster, Rows};
+use crate::raster::{lerp_u8i, Frame, Paint, Raster, Rows};
 use crate::scroll::Scroll;
 use crate::ui::{capsule, fit, rrect, text, wrap};
 
@@ -26,6 +26,13 @@ const SUB_LINE: f32 = 22.0;
 /// Width of the remove button at the right of each card.
 const REMOVE_W: f32 = 72.0;
 const TEXT_W: f32 = CARD_W - PAD - 4.0 - REMOVE_W;
+/// A picture at the left of a card is this many pixels wide and high.
+pub const ICON: usize = 52;
+/// The space around a picture, and the room the chevron has on a card with one.
+const ICON_PAD: f32 = 12.0;
+const CHEVRON_W: f32 = 48.0;
+/// What a card without a picture of its own has behind its first letter.
+const PLAIN: [Rgb; 6] = [Rgb(10, 132, 255), Rgb(255, 159, 10), Rgb(48, 209, 88), Rgb(191, 90, 242), Rgb(255, 69, 58), Rgb(100, 210, 255)];
 
 /// What a tap on a card does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,6 +51,9 @@ impl Cards {
         if self == Cards::Read { CARD_W - 2.0 * (PAD + 4.0) } else { TEXT_W }
     }
 }
+
+/// [`ICON`] by [`ICON`] pixels of RGB.
+pub type Icon = Vec<u8>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -68,6 +78,8 @@ pub struct ListUi {
     big: bool,
     kind: Cards,
     rows: Vec<Row>,
+    /// A picture for each row, when the cards have them; a row without one shows its first letter.
+    icons: Option<Vec<Option<Icon>>>,
     cards: Vec<Card>,
     scroll: Scroll,
     dirty: bool,
@@ -98,6 +110,21 @@ impl ListUi {
         *self = Self { title, empty, kind, dirty: true, full: true, ..Self::default() };
     }
 
+    /// As [`open_as`](Self::open_as) with cards to pick that have a picture at the left, one for each row
+    /// that [`set_rows`](Self::set_rows) is then given.
+    pub fn open_with_icons(&mut self, title: &'static str, empty: [&'static str; 2], icons: Vec<Option<Icon>>) {
+        let icons = icons.into_iter().map(|i| i.filter(|i| i.len() == ICON * ICON * 3)).collect();
+        *self = Self { title, empty, kind: Cards::Pick, icons: Some(icons), dirty: true, full: true, ..Self::default() };
+    }
+
+    /// Where a card's text starts, from the card's left edge, and how wide it may be.
+    fn text_box(&self) -> (f32, f32) {
+        match self.icons {
+            Some(_) => (2.0 * ICON_PAD + ICON as f32, CARD_W - 2.0 * ICON_PAD - ICON as f32 - CHEVRON_W),
+            None => (PAD + 4.0, self.kind.text_w()),
+        }
+    }
+
     /// Scroll to the last card, as for a conversation.
     pub fn to_end(&mut self) {
         self.scroll.y = self.min();
@@ -111,8 +138,9 @@ impl ListUi {
         let mut top = 0.0;
         self.cards.clear();
         for r in &rows {
-            let lines = if self.big { alloc::vec![r.text.clone()] } else { wrap(&row_font(), &r.text, self.kind.text_w()) };
-            let sub = if r.sub.is_empty() { String::new() } else { fit(&sub_font(), &r.sub, self.kind.text_w()) };
+            let text_w = self.text_box().1;
+            let lines = if self.big { alloc::vec![r.text.clone()] } else { wrap(&row_font(), &r.text, text_w) };
+            let sub = if r.sub.is_empty() { String::new() } else { fit(&sub_font(), &r.sub, text_w) };
             let body = lines.len() as f32 * if self.big { BIG_LINE } else { LINE } + if sub.is_empty() { 0.0 } else { SUB_LINE };
             let h = (body + 2.0 * PAD).max(72.0);
             self.cards.push(Card { lines, sub, top, h });
@@ -161,7 +189,8 @@ impl ListUi {
         let title = FontRenderer::new::<fonts::u8g2_font_helvB18_tf>();
         let small = FontRenderer::new::<fonts::u8g2_font_helvR10_tf>();
         let left = c - CARD_W / 2.0;
-        for (card, r) in self.cards.iter().zip(&self.rows) {
+        let text_x = left + self.text_box().0;
+        for (i, (card, r)) in self.cards.iter().zip(&self.rows).enumerate() {
             let top = libm::roundf(TOP + self.scroll.y + card.top);
             if top + card.h < TOP || top > BOTTOM {
                 continue;
@@ -171,11 +200,36 @@ impl ListUi {
             let body = card.lines.len() as f32 * line + if card.sub.is_empty() { 0.0 } else { SUB_LINE };
             let mut y = top + (card.h - body) / 2.0;
             for l in &card.lines {
-                text(f, if self.big { &big } else { &row }, l, left + PAD + 4.0, y + line / 2.0, Vp::Center, Ha::Left, Rgb::WHITE, 1.0);
+                text(f, if self.big { &big } else { &row }, l, text_x, y + line / 2.0, Vp::Center, Ha::Left, Rgb::WHITE, 1.0);
                 y += line;
             }
-            text(f, &sub, &card.sub, left + PAD + 4.0, y + SUB_LINE / 2.0, Vp::Center, Ha::Left, r.tint, 1.0);
-            let (x, y) = (left + CARD_W - REMOVE_W / 2.0, top + card.h / 2.0);
+            text(f, &sub, &card.sub, text_x, y + SUB_LINE / 2.0, Vp::Center, Ha::Left, r.tint, 1.0);
+            if let Some(icons) = &self.icons {
+                let (x, y) = (libm::roundf(left + ICON_PAD), libm::roundf(top + (card.h - ICON as f32) / 2.0));
+                let shape = rrect(x, y, ICON as f32, ICON as f32, 12.0);
+                match icons.get(i).and_then(Option::as_ref) {
+                    Some(icon) => {
+                        let (w, x0, y0) = (f.w, x as i32, y as i32);
+                        ras.fill_with(f, &shape, |at, p, cov| {
+                            let sx = ((at % w) as i32 - x0).clamp(0, ICON as i32 - 1) as usize;
+                            let sy = ((at / w) as i32 - y0).clamp(0, ICON as i32 - 1) as usize;
+                            let from = &icon[(sy * ICON + sx) * 3..][..3];
+                            for ch in 0..3 {
+                                p[ch] = lerp_u8i(p[ch], from[ch], cov);
+                            }
+                        });
+                    }
+                    None => {
+                        // the same colour for a name every time
+                        let sum = r.text.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+                        ras.fill(f, &shape, Paint::Over(PLAIN[sum % PLAIN.len()], 1.0));
+                        let first: String = r.text.chars().take(1).flat_map(char::to_uppercase).collect();
+                        text(f, &title, &first, x + ICON as f32 / 2.0, y + ICON as f32 / 2.0, Vp::Center, Ha::Center, Rgb::WHITE, 1.0);
+                    }
+                }
+            }
+            let chevron = if self.icons.is_some() { CHEVRON_W } else { REMOVE_W };
+            let (x, y) = (left + CARD_W - chevron / 2.0, top + card.h / 2.0);
             match self.kind {
                 Cards::Remove => {
                     for d in [-8.0, 8.0] {
@@ -241,6 +295,31 @@ mod tests {
         l.to_end();
         assert_eq!(l.scroll.y, l.min());
         assert!(l.min() < 0.0);
+    }
+
+    #[test]
+    fn a_card_shows_its_picture_or_its_first_letter_and_has_less_room_for_text() {
+        let mut l = ListUi::new();
+        let (mut f, mut ras) = (Frame::new(466, 466), Raster::new());
+        let red: Icon = [200, 30, 40].repeat(ICON * ICON);
+        // a picture of the wrong size is dropped
+        l.open_with_icons("Scripts", ["", ""], alloc::vec![Some(red), None, Some(alloc::vec![9; 12])]);
+        l.set_rows(rows(3));
+        assert!(l.cards[0].lines.len() > rows(1)[0].text.len() / 30);
+        l.render(&mut f, &mut ras);
+        let left = 233 - CARD_W as usize / 2;
+        let middle = |card: usize| (left + 12 + ICON / 2, (TOP + l.cards[card].top + l.cards[card].h / 2.0) as usize);
+        let (x, y) = middle(0);
+        assert_eq!(f.get(x, y), [200, 30, 40]);
+        // its corner is rounded off, so the card shows there
+        assert_eq!(f.get(x - ICON / 2 + 1, y - ICON / 2 + 1), [CARD.0, CARD.1, CARD.2]);
+        for card in [1, 2] {
+            let (x, y) = middle(card);
+            let px = f.get(x - 20, y);
+            assert!(PLAIN.iter().any(|c| [c.0, c.1, c.2] == px), "{px:?}");
+        }
+        let y = TOP + l.cards[1].top + 5.0;
+        assert_eq!(l.on_event(Ev::Tap { x: 150.0, y }), Some(Key::Note(1)));
     }
 
     #[test]

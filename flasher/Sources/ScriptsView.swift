@@ -6,6 +6,8 @@ struct ScriptsView: View {
     @ObservedObject var model: ScriptsModel
     @State private var selection: String?
     @State private var confirmingDelete = false
+    /// What the next icon should show, as typed.
+    @State private var iconIdea = ""
 
     var body: some View {
         if manager.connection == nil {
@@ -14,18 +16,21 @@ struct ScriptsView: View {
             VStack(spacing: 0) {
                 HSplitView {
                     List(model.list.scripts, selection: $selection) { script in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(script.name)
-                                if model.list.running == script.name {
-                                    Image(systemName: "play.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(.green)
-                                        .help("Running")
-                                        .accessibilityLabel("Running")
+                        HStack(spacing: 9) {
+                            ScriptIcon(image: model.icons[script.name], side: 30)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(script.name)
+                                    if model.list.running == script.name {
+                                        Image(systemName: "play.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.green)
+                                            .help("Running")
+                                            .accessibilityLabel("Running")
+                                    }
                                 }
+                                Text(script.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
-                            Text(script.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         .padding(.vertical, 3)
                     }
@@ -84,7 +89,10 @@ struct ScriptsView: View {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
             }
-            .onChange(of: selection) { _, name in Task { await model.open(name) } }
+            .onChange(of: selection) { _, name in
+                iconIdea = ""
+                Task { await model.open(name) }
+            }
             .onChange(of: model.editing) { _, name in if name != nil { selection = name } }
             .confirmationDialog("Delete the script “\(model.editing ?? "")”?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive) {
@@ -99,7 +107,9 @@ struct ScriptsView: View {
     private var editor: some View {
         let draft = Binding(get: { model.draft ?? Script(name: "", description: "", code: "") }, set: { model.draft = $0 })
         return VStack(spacing: 0) {
-            EditorFields(name: draft.name, description: draft.description, namePrompt: "Name", descriptionPrompt: "What the script does") {}
+            EditorFields(name: draft.name, description: draft.description, namePrompt: "Name", descriptionPrompt: "What the script does") {
+                if model.editing != nil { iconRow }
+            }
             CodeEditor(text: draft.code, failed: model.compileError != nil)
             if let error = model.compileError {
                 Label {
@@ -113,6 +123,41 @@ struct ScriptsView: View {
                 .padding(.vertical, 8)
                 .background(.red.opacity(0.08))
             }
+        }
+    }
+
+    /// The icon of the script being edited, and a way to have the watch draw another.
+    private var iconRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            iconControls
+            if let error = model.list.icons.error, !model.drawingIcon, model.list.icons.model {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            }
+        }
+    }
+
+    private var iconControls: some View {
+        HStack(spacing: 10) {
+            ScriptIcon(image: model.editing.flatMap { model.icons[$0] }, side: 40)
+            if !model.list.icons.model {
+                Text("To give scripts icons, choose an image model under Models on the watch's setup page.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if model.drawingIcon {
+                ProgressView().controlSize(.small)
+                Text("The watch is drawing an icon. It takes a minute or two, and waits for a chat to end.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                TextField("Icon", text: $iconIdea, prompt: Text("What the icon shows (optional)"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    .onSubmit { Task { await model.drawIcon(of: iconIdea) } }
+                Button("New Icon") { Task { await model.drawIcon(of: iconIdea) } }
+                    .help("Have the watch draw a new icon for this script")
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -148,5 +193,30 @@ struct ScriptsView: View {
         .padding(.vertical, 10)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// A script's icon, or a plain tile for a script without one.
+struct ScriptIcon: View {
+    var image: NSImage?
+    var side: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: side * 0.23, style: .continuous)
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                shape.fill(.quaternary)
+                    .overlay {
+                        Image(systemName: "curlybraces")
+                            .font(.system(size: side * 0.42, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .accessibilityHidden(true)
     }
 }

@@ -1,5 +1,5 @@
 //! Settings in NVS flash: the face config JSON (exactly what the web page sends, merged), Wi-Fi
-//! credentials, the OpenRouter key, the chosen models, and the assistant's memories, notes, timers
+//! credentials, the OpenRouter key, the chosen models (chat, speech both ways and icons), and the assistant's memories, notes, timers
 //! and reminders.
 
 use anyhow::Result;
@@ -18,6 +18,8 @@ pub struct Models {
     pub tts: String,
     /// Voice for the `tts` model.
     pub voice: String,
+    /// Draws the scripts' icons. Empty: scripts get no icons.
+    pub image: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -80,6 +82,7 @@ impl Store {
                 stt: Self::get_str(&nvs, "m_stt"),
                 tts: Self::get_str(&nvs, "m_tts"),
                 voice: Self::get_str(&nvs, "m_voice"),
+                image: Self::get_str(&nvs, "m_image"),
             },
         }
     }
@@ -154,6 +157,7 @@ impl Store {
         nvs.set_str("m_stt", &m.stt)?;
         nvs.set_str("m_tts", &m.tts)?;
         nvs.set_str("m_voice", &m.voice)?;
+        nvs.set_str("m_image", &m.image)?;
         Ok(())
     }
 }

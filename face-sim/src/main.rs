@@ -234,6 +234,21 @@ fn main() {
         list.on_event(Ev::Drag { x0: 233.0, y0: 300.0, dx: 0.0, dy: -50.0 });
         list.render(&mut frame, &mut ras);
         save(&frame, &out.join("58_timers.png"));
+        // the scripts to pick from: one with a picture, the others with their first letter
+        use face_core::lists::{Row, ICON};
+        let mut icon = Vec::with_capacity(ICON * ICON * 3);
+        for y in 0..ICON {
+            for x in 0..ICON {
+                let (dx, dy) = (x as f32 - ICON as f32 / 2.0, y as f32 - ICON as f32 / 2.0);
+                let inside = dx * dx + dy * dy < 17.0 * 17.0;
+                icon.extend_from_slice(if inside { &[255, 204, 0] } else { &[20, 24, 48] });
+            }
+        }
+        list.open_with_icons("Scripts", ["No scripts yet.", "Ask me to make one."], vec![None, Some(icon), None]);
+        let scripts = [("dice", "Rolls two dice when you shake the face"), ("sun-clock", "Shows where the sun is in the sky right now"), ("pomodoro-timer-long", "Counts 25 minutes of work and 5 of rest")];
+        list.set_rows(scripts.iter().enumerate().map(|(i, (name, what))| Row { key: face_core::planner::Key::Note(i as u32), text: name.to_string(), sub: what.to_string(), tint: face_core::Rgb(142, 142, 147) }).collect());
+        list.render(&mut frame, &mut ras);
+        save(&frame, &out.join("59_scripts.png"));
     }
 
     // timing over an animated sequence with blinking on

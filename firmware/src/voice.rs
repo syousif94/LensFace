@@ -699,7 +699,7 @@ impl Voice {
             Some("skill") => (told(self.skill(get("action"), get("name"), get("description"), get("instructions"))), false),
             Some("script") => {
                 let run = get("action") == "run";
-                let done = self.script(get("action"), get("name"), get("description"), get("code"));
+                let done = self.script(get("action"), get("name"), get("description"), get("code"), get("icon"));
                 let ends = run && done.is_ok();
                 (told(done), ends)
             }
@@ -716,14 +716,24 @@ impl Voice {
         }
     }
 
-    fn script(&self, action: &str, name: &str, description: &str, code: &str) -> Result<String> {
+    fn script(&self, action: &str, name: &str, description: &str, code: &str, icon: &str) -> Result<String> {
         match action {
             "read" => library::script(name).map(|s| s.code),
             "save" => {
                 if let Err(e) = crate::script::check(code) {
                     bail!("the script has a mistake, so it wasn't saved: {e}");
                 }
-                library::save_script(name, description, code).map(|name| format!("Saved the script {name}. It runs when asked to."))
+                let name = library::save_script(name, description, code)?;
+                let drawing = crate::icons::after_save(&self.shared, &name, description, icon);
+                Ok(format!("Saved the script {name}. It runs when asked to.{}", if drawing { " Its icon is drawn once this conversation is over." } else { "" }))
+            }
+            "icon" => {
+                let kept = library::script(name)?;
+                if !crate::icons::on(&self.shared) {
+                    bail!("icons need an image model, and none is chosen: the user picks one under Models on the setup page");
+                }
+                crate::icons::draw(&library::name_of(name)?, &kept.description, icon);
+                Ok("The new icon is drawn once this conversation is over, which takes a minute.".into())
             }
             "run" => {
                 library::script(name)?;
@@ -735,7 +745,7 @@ impl Voice {
                 Ok("Stopped.".into())
             }
             "remove" => library::remove_script(name).map(|()| "Removed.".to_string()),
-            _ => bail!("action must be read, save, run, stop or remove"),
+            _ => bail!("action must be read, save, run, stop, remove or icon"),
         }
     }
 

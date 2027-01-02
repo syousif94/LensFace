@@ -1,0 +1,14 @@
+[package]
+name = "lens-icon"
+version = "0.1.0"
+edition = "2021"
+description = "Icons for scripts: turns the picture an image model sends into a small PNG, a row at a time, so it fits the face's memory and runs in tests too."
+license = "MIT"
+
+[dependencies]
+png = "0.17"
+# without rayon: the face decodes on the thread that asked
+jpeg-decoder = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+jpeg-encoder = "0.6"

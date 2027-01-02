@@ -1,4 +1,4 @@
-//! Files in flash: chats, skills, scripts and what scripts save, in a FAT volume at `/d`.
+//! Files in flash: chats, skills, scripts, their icons and what scripts save, in a FAT volume at `/d`.
 //!
 //! The volume is the 3.8 MB after the wake word's region. Firmware that arrives over Wi-Fi can't
 //! change the partition table, so a face whose table has no `files` entry gets the same region
@@ -23,7 +23,7 @@ const LABEL: &std::ffi::CStr = c"files";
 const AT: usize = 0xC3_0000;
 const SIZE: usize = 0x3D_0000;
 /// Folders, made when the volume is first mounted.
-pub const DIRS: [&str; 4] = ["chats", "skills", "scripts", "data"];
+pub const DIRS: [&str; 5] = ["chats", "skills", "scripts", "data", "icons"];
 /// No file is larger than this; a bigger write is refused.
 pub const MAX_FILE: usize = 256 * 1024;
 

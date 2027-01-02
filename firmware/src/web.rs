@@ -10,8 +10,8 @@
 //! | POST   | `/api/wifi`                 | `{ssid, pass}`                        |
 //! | POST   | `/api/wifi/forget`          |                                       |
 //! | POST   | `/api/openrouter/key`       | `{key}` (checked against /api/v1/key) |
-//! | GET    | `/api/openrouter/models`    | `?kind=chat|stt|tts`                  |
-//! | POST   | `/api/openrouter/models`    | `{chat, stt, tts, voice}`             |
+//! | GET    | `/api/openrouter/models`    | `?kind=chat|stt|tts|image`            |
+//! | POST   | `/api/openrouter/models`    | `{chat, stt, tts, voice, image}`      |
 //! | GET    | `/api/openrouter/voices`    | `?model=` (a text-to-speech model)    |
 //! | GET    | `/api/notes`                | → `{reminders, notes}`                |
 //! | POST   | `/api/update`               | look for newer firmware and install it |
@@ -32,10 +32,12 @@
 //! | GET    | `/api/skills`               | → `{skills: [{name, description, builtin, bytes}]}` |
 //! | GET    | `/api/skill`                | `?name=` → `{name, description, instructions, builtin}` |
 //! | POST   | `/api/skill`, `/api/skill/remove` | `{name, description, instructions}`, `{name}` |
-//! | GET    | `/api/scripts`              | → `{scripts: [{name, description, bytes}], running, error, log}` |
+//! | GET    | `/api/scripts`              | → `{scripts: [{name, description, bytes, icon}], running, error, log, icons: {model, drawing, error}}`; `icon` is the icon's size in bytes, 0 without one |
 //! | GET    | `/api/script`               | `?name=` → `{name, description, code}` |
 //! | POST   | `/api/script`               | `{name, description, code}`; 400 with the mistake if it doesn't compile |
 //! | POST   | `/api/script/run`, `/stop`, `/remove` | `{name}`                    |
+//! | GET    | `/api/script/icon`          | `?name=` → the icon, a 96 by 96 PNG; 404 without one |
+//! | POST   | `/api/script/icon`          | `{name, text}`: draw a new icon, of `text` if it isn't empty; 400 when no image model is chosen |
 //! | GET    | `/api/screen`               | the screen now, packed (`Frame::packed`); 409 while asleep |
 //! | POST   | `/api/ask`                  | `{text}`: a typed question; 409 while busy |
 //! | GET    | `/api/log`                  | the last log lines, as text           |
@@ -215,6 +217,8 @@ struct ModelsBody {
     tts: String,
     #[serde(default)]
     voice: String,
+    #[serde(default)]
+    image: String,
 }
 
 pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttpServer<'static>> {
@@ -474,7 +478,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
     server.fn_handler("/api/openrouter/models", Method::Get, move |req| -> Result<()> {
         let kind = match query(req.uri(), "kind").and_then(Kind::parse) {
             Some(k) => k,
-            None => return fail(req, 400, "kind must be chat, stt or tts"),
+            None => return fail(req, 400, "kind must be chat, stt, tts or image"),
         };
         if s.net.lock().unwrap().sta_ip.is_none() {
             return fail(req, 409, "Connect the face to Wi-Fi first, so it can reach OpenRouter");
@@ -492,7 +496,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             Ok(b) => b,
             Err(e) => return fail(req, 400, e),
         };
-        let m = Models { chat: b.chat, stt: b.stt, tts: b.tts, voice: b.voice };
+        let m = Models { chat: b.chat, stt: b.stt, tts: b.tts, voice: b.voice, image: b.image };
         s.store.save_models(&m)?;
         s.settings.lock().unwrap().models = m;
         ok(req)
@@ -639,18 +643,21 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
     });
 
     for_mac!("/api/scripts", Method::Get, |s, req| {
-        let sizes = crate::disk::list("scripts");
+        let (sizes, icons) = (crate::disk::list("scripts"), library::icons());
         let scripts: Vec<_> = library::catalog()
             .scripts
             .into_iter()
             .map(|(name, description)| {
                 let bytes = sizes.iter().find(|f| f.0.strip_suffix(".json") == Some(name.as_str())).map_or(0, |f| f.1);
-                json!({ "name": name, "description": description, "bytes": bytes })
+                // the size stands for the picture: a new icon is all but sure to have another
+                let icon = icons.iter().find(|i| i.0 == name).map_or(0, |i| i.1);
+                json!({ "name": name, "description": description, "bytes": bytes, "icon": icon })
             })
             .collect();
         let mut v = s.script.report();
         v["ok"] = true.into();
         v["scripts"] = scripts.into();
+        v["icons"] = crate::icons::report(&s);
         send_json(req, 200, &v)
     });
     for_mac!("/api/script", Method::Get, |_s, req| {
@@ -660,7 +667,7 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             Err(e) => fail(req, 404, e),
         }
     });
-    for_mac!("/api/script", Method::Post, |_s, req| {
+    for_mac!("/api/script", Method::Post, |s, req| {
         let b: Named = match read_long(&mut req) {
             Ok(b) => b,
             Err(e) => return fail(req, 400, e),
@@ -668,7 +675,40 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
         if let Err(e) = crate::script::check(&b.code) {
             return fail(req, 400, e);
         }
-        told(req, library::save_script(&b.name, &b.description, &b.code))
+        let saved = library::save_script(&b.name, &b.description, &b.code);
+        if let Ok(name) = &saved {
+            // a script written on the Mac gets an icon too
+            crate::icons::after_save(&s, name, &b.description, "");
+        }
+        told(req, saved)
+    });
+    for_mac!("/api/script/icon", Method::Get, |_s, req| {
+        let name = query(req.uri(), "name").map(unescape).unwrap_or_default();
+        match library::icon(&name) {
+            Some(png) => {
+                let mut resp = req.into_response(200, None, &[("Content-Type", "image/png"), ("Cache-Control", "no-store")])?;
+                for part in png.chunks(8192) {
+                    resp.write_all(part)?;
+                }
+                Ok(())
+            }
+            None => fail(req, 404, "That script has no icon"),
+        }
+    });
+    for_mac!("/api/script/icon", Method::Post, |s, req| {
+        let b: Named = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        let found = library::script(&b.name).and_then(|kept| Ok((library::name_of(&b.name)?, kept)));
+        match found {
+            Ok(_) if !crate::icons::on(&s) => fail(req, 400, "Choose an image model under Models on the face's setup page first"),
+            Ok((name, kept)) => {
+                crate::icons::draw(&name, &kept.description, &b.text);
+                ok(req)
+            }
+            Err(e) => fail(req, 404, e),
+        }
     });
     for_mac!("/api/script/run", Method::Post, |s, req| {
         let b: Named = match read_json(&mut req) {

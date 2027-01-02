@@ -27,6 +27,7 @@ autorun = []
 [dependencies]
 face-core = { path = "../face-core" }
 lens-script = { path = "../script" }
+lens-icon = { path = "../icon" }
 esp-idf-svc = "0.54"
 embedded-hal = "1"
 bmi2 = "0.1.2"

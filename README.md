@@ -17,6 +17,7 @@ AMOLED over QSPI, BMI270 IMU), with a phone-friendly setup page served by the de
 | `wake/` | Trains the "lens" wake word on a Mac from synthetic speech and simulated rooms. See [`wake/README.md`](wake/README.md). |
 | `tune/` | Tunes the wake word's last two layers to one voice. The setup page runs it as WebAssembly (`scripts/build-tune.sh` builds it). |
 | `script/` | The engine for scripts the assistant writes (Rhai), with the board behind a trait so scripts run in tests and on a desktop too. |
+| `icon/` | Turns the picture an image model sends into a script's small icon, a row at a time so it fits the face's memory. |
 | `flasher/` | LensFlash, the Mac app for a face: pairs with it on the network, shows its chats, skills and scripts, approves what the assistant wants to do on the Mac, and writes released firmware over USB with nothing else installed. |
 | `flasher-rs/` | The same flasher for Windows and Linux, in Rust with GPUI. See [`flasher-rs/README.md`](flasher-rs/README.md). |
 | `firmware/web/` | The setup page, embedded in the firmware: the live preview, background colour, Wi-Fi, OpenRouter and the wake word, with every other face setting under *More settings*. Also the wake word tuner and the data it trains against. |
@@ -31,7 +32,7 @@ button on the face says yes. After that the app has:
   the face has dropped its oldest ones (it keeps the last 60).
 * **Mac Access**: what the assistant asked to run on this Mac. See [Your Mac](#your-mac).
 * **Skills** and **Scripts**: what the assistant was taught and wrote, to read, change, add and remove, and
-  scripts to start and stop.
+  scripts to start and stop. Scripts show their icons, and *New Icon* has the face draw another.
 * **Firmware**: flashing over USB, as below.
 
 With *Keep running in the menu bar* on, closing the window leaves LensFlash in the menu bar, where requests
@@ -114,7 +115,7 @@ The repository in `firmware/src/ota.rs` (`REPO`) is where faces look, so change 
 1. The face powers up and shows **"Set me up · Join Wi-Fi LensFace-XXXX"**.
 2. Join that open network from your phone. The captive portal should pop up the setup page. If it doesn't, browse to `http://192.168.71.1/`.
 3. **Wi-Fi**: Scan, pick your network, enter the password, *Save & connect*. The face shows the new address (e.g. `http://192.168.1.42`). Open that from any device on your network.
-4. **OpenRouter**: paste your key and press *Save & check key* (it's validated with `GET /api/v1/key`). Then *Load models*: the face fetches the chat (`output_modalities=text`), speech-to-text (`transcription`) and text-to-speech (`speech`) lists, and you pick one of each, plus a voice, and press *Save models*. Anything left unset uses a default, so a key is enough to start talking.
+4. **OpenRouter**: paste your key and press *Save & check key* (it's validated with `GET /api/v1/key`). Then *Load models*: the face fetches the chat (`output_modalities=text`), speech-to-text (`transcription`) and text-to-speech (`speech`) lists, and you pick one of each, plus a voice, and press *Save models*. Anything left unset uses a default, so a key is enough to start talking. *Icons* is the exception: it lists the image models (`image`), and until you pick one, scripts have no icons.
 
 A saved network is joined on the channel it was last seen on, and rejoined as soon as the link drops (then
 after 3, 5, 10, 15 and every 30 seconds). After a minute offline the hotspot comes back.
@@ -257,7 +258,14 @@ with the firmware, `scripting`, which is how the assistant knows how to write sc
 Ask for something to see or touch ("make a counter I can tap", "a dice game", "show my Mac's processor load")
 and the assistant writes a script, checks that it compiles, saves it and runs it when you ask. Scripts are
 kept on the face: run them from the menu's *Scripts* page, by asking, or from LensFlash, where they can also
-be written and changed by hand. Hold the left button to leave a script.
+be written and changed by hand. Hold the left button to leave a script. Ask for a change ("make the dice
+red") and the assistant reads the script and saves it again with the change.
+
+With an image model chosen under *Models* on the setup page, each script gets an icon, which the *Scripts*
+page and LensFlash show; without one a script shows its first letter. The assistant says what the icon
+should show when it saves a script, and draws another when you ask ("give the dice game a new icon"). The
+face asks the model (`POST /api/v1/images`) once the chat is over, since a picture takes up to a minute or
+two, reads the PNG or JPEG that comes back a row at a time, and keeps it as a 96×96 PNG beside the script.
 
 A script is a [Rhai](https://rhai.rs) program with the screen to itself: it draws a frame, calls `show()`
 and loops. It can read the touch screen, both buttons, the motion sensor (raw acceleration and turning, for games that steer by tilting), the microphone's level and the
@@ -289,7 +297,7 @@ stand-ins for the hardware and saves the frame it drew.
 | GET | `/api/scan` | → `[{ssid, rssi, secure}]` |
 | POST | `/api/wifi` · `/api/wifi/forget` | `{ssid, pass}` |
 | POST | `/api/openrouter/key` | `{key}` (empty removes it) |
-| GET / POST | `/api/openrouter/models` | `?kind=chat\|stt\|tts` / `{chat, stt, tts, voice}` |
+| GET / POST | `/api/openrouter/models` | `?kind=chat\|stt\|tts\|image` / `{chat, stt, tts, voice, image}` |
 | GET | `/api/openrouter/voices` | `?model=` → `{voices}` |
 | GET | `/api/notes` | → `{reminders:[{id, text, at, missed}], notes:[{id, text}]}`; `at` is local, like `2026-12-28T17:30` |
 | POST | `/api/update` | look for a newer release and install it |
@@ -306,9 +314,10 @@ For LensFlash. `POST /api/pair` with `{name, host, port, token}` asks the face t
 | POST | `/api/chat/remove` | `{id}` |
 | GET | `/api/skills` · `/api/skill?name=` | → `{skills:[{name, description, builtin, bytes}]}` · `{name, description, instructions, builtin}` |
 | POST | `/api/skill` · `/api/skill/remove` | `{name, description, instructions}` · `{name}` |
-| GET | `/api/scripts` · `/api/script?name=` | → `{scripts:[{name, description, bytes}], running, error, log}` · `{name, description, code}` |
+| GET | `/api/scripts` · `/api/script?name=` | → `{scripts:[{name, description, bytes, icon}], running, error, log, icons:{model, drawing, error}}` · `{name, description, code}` |
 | POST | `/api/script` | `{name, description, code}`; 400 with the mistake and its line if it doesn't compile |
 | POST | `/api/script/run` · `/stop` · `/remove` | `{name}` |
+| GET / POST | `/api/script/icon` | `?name=` → the icon, a 96×96 PNG (404 without one) / `{name, text}` draws a new one, of `text` if given |
 | GET | `/api/screen` | what is on the screen now: `LFS1`, width and height (16 bits, low byte first), then runs of a length (16 bits) and red, green, blue; 409 while asleep |
 | POST | `/api/ask` | `{text}`: a typed question, answered aloud and kept in the chat history; 409 while busy |
 | GET | `/api/log` | the face's last log lines, as text |
@@ -341,6 +350,7 @@ From M5Stack's docs and the StopWatch factory firmware (`m5stack/M5StopWatch-Use
 ```sh
 cargo test -p face-core                 # rasteriser, visemes, config parsing, incremental == full redraw
 cargo test -p lens-script               # the script engine, against a pretend board
+cargo test -p lens-icon                 # a model's reply, PNG or JPEG, down to an icon
 cargo run -p face-sim --release -- out  # PNGs of every expression/overlay/listening state
 ```
 
@@ -360,6 +370,8 @@ microphone, as if someone had spoken) for measuring on the device; release build
   LensFlash's side (sandbox, approvals, pairing code) has checks in `flasher/Tests/ManagerChecks.swift` and a
   stand-in face, `flasher/Tests/fake-watch.py`. The firmware's part of it compiles and has not run on a device:
   the file volume, the pairing prompt, the script screen and the new menu pages want a first look there.
+  So do the scripts' icons: reading a model's reply down to an icon is tested (`cargo test -p lens-icon`),
+  but no request has gone to an image model from a face yet.
 * **Check on the device**: panel offset (`X_OFF`) if
   there's a 1-px edge; drop `pclk_hz` to 40 MHz if you see noise. Serial log prints render ms/frame
   every 10 s.

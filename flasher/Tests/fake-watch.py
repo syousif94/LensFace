@@ -35,6 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 WATCH_ID = "a1b2c3d4e5f6"
@@ -89,6 +90,17 @@ def screen_frame(now):
     return body + b"".join(struct.pack("<HBBB", count, *colour) for count, colour in runs)
 
 
+def icon_png(seed):
+    """A 96 by 96 PNG as the watch keeps for a script: a disc on a dark square, coloured by `seed`."""
+    tint = [80 + (sum(seed.encode()) * k) % 176 for k in (3, 7, 13)]
+    rows = b""
+    for y in range(96):
+        rows += b"\0" + b"".join(bytes(tint if (x - 48) ** 2 + (y - 48) ** 2 < 30 ** 2 else (18, 20, 34)) for x in range(96))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 96, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
 def pairing_code(token):
     """FNV-1a (32 bit) of the token, modulo 10000: the code both ends show."""
     value = 0x811C9DC5
@@ -132,6 +144,8 @@ class Watch:
         self.scripts = {
             "blink": {"description": "Blink the screen.", "code": "loop {\n    screen.fill(255, 255, 255);\n    sleep(500);\n    screen.fill(0, 0, 0);\n    sleep(500);\n}\n"},
         }
+        self.icons = {"blink": icon_png("blink")}
+        self.drawing = {}       # script name -> when its icon is done
         self.running = None
         self.error = None
         self.log = []
@@ -277,10 +291,22 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/scripts":
             if watch.running:
                 watch.log = (watch.log + ["tick %d" % int(time.time())])[-20:]
+            # an icon asked for is "drawn" three seconds later
+            for name, due in list(watch.drawing.items()):
+                if time.time() >= due:
+                    del watch.drawing[name]
+                    if name in watch.scripts:
+                        watch.icons[name] = icon_png(name + str(due))
             self.answer({"ok": True, "scripts": [
-                {"name": name, "description": script["description"], "bytes": len(script["code"])}
+                {"name": name, "description": script["description"], "bytes": len(script["code"]), "icon": len(watch.icons.get(name, b""))}
                 for name, script in sorted(watch.scripts.items())],
-                "running": watch.running, "error": watch.error, "log": watch.log})
+                "running": watch.running, "error": watch.error, "log": watch.log,
+                "icons": {"model": not watch.old, "drawing": sorted(watch.drawing), "error": None}})
+        elif url.path == "/api/script/icon":
+            icon = watch.icons.get(query.get("name", ""))
+            if icon is None:
+                return self.fail(404, "That script has no icon")
+            self.send(icon, "image/png")
         elif url.path == "/api/script":
             script = watch.scripts.get(query.get("name", ""))
             if script is None:
@@ -356,6 +382,14 @@ class Handler(BaseHTTPRequestHandler):
                 line = len(code.splitlines()) or 1
                 return self.fail(400, "Compile error: open brace is never closed (line %d, position 1)" % line)
             watch.scripts[name] = {"description": body.get("description", ""), "code": code}
+            if name not in watch.icons and not watch.old:
+                watch.drawing[name] = time.time() + 3
+        elif path == "/api/script/icon":
+            if name not in watch.scripts:
+                return self.fail(404, "No such script")
+            if watch.old:
+                return self.fail(400, "Choose an image model under Models on the face's setup page first")
+            watch.drawing[name] = time.time() + 3
         elif path == "/api/script/run":
             if name not in watch.scripts:
                 return self.fail(404, "No such script")
@@ -367,6 +401,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/script/remove":
             if watch.scripts.pop(name, None) is None:
                 return self.fail(404, "No such script")
+            watch.icons.pop(name, None)
+            watch.drawing.pop(name, None)
             if watch.running == name:
                 watch.running = None
         else:

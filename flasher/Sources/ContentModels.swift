@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// The chats of one watch: the copy on this Mac, brought up to date whenever the watch answers.
@@ -192,6 +193,10 @@ final class ScriptsModel: ObservableObject {
     /// What the watch said when it could not compile the draft; it names the line.
     @Published private(set) var compileError: String?
     @Published private(set) var busy = false
+    /// The scripts' icons, by name.
+    @Published private(set) var icons: [String: NSImage] = [:]
+    /// The size the watch gave for each icon held, to notice a new one.
+    private var iconSizes: [String: Int] = [:]
 
     private unowned let manager: ManagerModel
 
@@ -205,6 +210,38 @@ final class ScriptsModel: ObservableObject {
             let list = try await manager.client.scripts(connection.address, token: connection.token)
             if list != self.list { self.list = list }
             status = nil
+            await fetchIcons(connection)
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    /// Fetches the icons that are new or were drawn again, and drops those of scripts that are gone.
+    private func fetchIcons(_ connection: ManagerModel.Connection) async {
+        let wanted = Dictionary(list.scripts.filter { $0.icon > 0 }.map { ($0.name, $0.icon) }, uniquingKeysWith: { first, _ in first })
+        for name in iconSizes.keys where wanted[name] == nil {
+            iconSizes[name] = nil
+            icons[name] = nil
+        }
+        for (name, size) in wanted where iconSizes[name] != size {
+            guard let data = try? await manager.client.scriptIcon(connection.address, token: connection.token, name: name),
+                  let image = NSImage(data: data) else { continue }
+            iconSizes[name] = size
+            icons[name] = image
+        }
+    }
+
+    /// Whether the script being edited waits for its icon.
+    var drawingIcon: Bool {
+        editing.map { list.icons.drawing.contains($0) } ?? false
+    }
+
+    /// Asks the watch for a new icon for the script being edited, of `idea` when that is not empty.
+    func drawIcon(of idea: String) async {
+        guard let connection = manager.connection, let name = editing else { return }
+        do {
+            try await manager.client.drawScriptIcon(connection.address, token: connection.token, name: name, idea: idea.trimmingCharacters(in: .whitespacesAndNewlines))
+            await refresh()
         } catch {
             status = error.localizedDescription
         }

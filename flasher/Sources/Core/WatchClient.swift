@@ -234,6 +234,17 @@ actor WatchClient {
     func removeScript(_ address: String, token: String, name: String) async throws {
         _ = try await call(address, token: token, path: "/api/script/remove", post: ["name": name])
     }
+
+    /// The script's icon as the watch keeps it: a small PNG.
+    func scriptIcon(_ address: String, token: String, name: String) async throws -> Data {
+        try await call(address, token: token, path: "/api/script/icon", query: [("name", name)])
+    }
+
+    /// Asks the watch to draw the script a new icon, of `idea` when that says what to show.
+    /// The watch draws it once it is free, which takes a minute or so.
+    func drawScriptIcon(_ address: String, token: String, name: String, idea: String) async throws {
+        _ = try await call(address, token: token, path: "/api/script/icon", post: ["name": name, "text": idea])
+    }
 }
 
 /// Passes on how much of an upload has been sent.

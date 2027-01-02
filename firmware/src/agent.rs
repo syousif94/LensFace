@@ -35,7 +35,8 @@ const ROLE: &str = "You are Lens, a small friendly robot with a face, in a spoke
     instructions written for yourself. Tell the user in a sentence what you saved.\n\
     Scripts are small programs that run on your screen and hardware: games, counters, timers, displays, anything the \
     user wants to see or touch. Read the scripting skill before you write or change one, save it with the script tool, \
-    fix what the tool reports, and run it when the user asks. A script takes over the screen once this conversation ends.";
+    fix what the tool reports, and run it when the user asks. To change a script, read it and save all of it again \
+    under the same name. A script takes over the screen once this conversation ends.";
 
 const MAC: &str = "You can run shell commands on the user's Mac with the mac tool. Without write it runs in a sandbox that \
     can read files and run programs but can't change anything or use the network: use it freely to look around, with \
@@ -222,14 +223,15 @@ pub fn tools(place: Option<&Place>, mac: bool) -> Value {
         {
             "type": "function",
             "name": "script",
-            "description": "Read, save, run, stop or remove a script for your screen and hardware. Saving replaces a script of the same name and reports mistakes with their line. Read the scripting skill first.",
+            "description": "Read, save, run, stop or remove a script for your screen and hardware, or give one a new icon. Saving replaces a script of the same name, which is how you change one: read it, then save the whole of it with your changes. Saving reports mistakes with their line. Read the scripting skill first.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["read", "save", "run", "stop", "remove"] },
+                    "action": { "type": "string", "enum": ["read", "save", "run", "stop", "remove", "icon"] },
                     "name": { "type": "string", "description": "Lower-case letters, digits and dashes, at most 24 characters" },
                     "description": { "type": "string", "description": "For save: one line saying what it does" },
-                    "code": { "type": "string", "description": "For save: the whole script" }
+                    "code": { "type": "string", "description": "For save: the whole script" },
+                    "icon": { "type": "string", "description": "For save and icon: what the script's icon should show, in a few words, such as a red die on black. A new script gets an icon by itself; give this when saving to choose the picture or to have a new one drawn, and leave it out to keep the icon a script has" }
                 },
                 "required": ["action"]
             }
@@ -279,6 +281,7 @@ pub fn activity(item: &Value) -> Option<String> {
             (Some("skill"), _) => "Updating skills",
             (Some("script"), Some("save") | None) => "Writing a script",
             (Some("script"), Some("run")) => "Starting a script",
+            (Some("script"), Some("icon")) => "Asking for an icon",
             (Some("script"), _) => "Looking at scripts",
             (_, Some("add")) => "Remembering",
             (_, Some("remove")) => "Forgetting",

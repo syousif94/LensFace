@@ -11,6 +11,7 @@ mod disk;
 mod display;
 mod dns;
 mod heap;
+mod icons;
 mod imu;
 mod input;
 mod library;
@@ -142,6 +143,7 @@ fn main() -> Result<()> {
     let display = display::Display::new()?;
     let speaker = speaker::Speaker::default();
     let voice = voice::start(shared.clone(), speaker.clone())?;
+    icons::start(shared.clone());
     #[cfg(feature = "capture")]
     {
         *shared.speaker.lock().unwrap() = Some(speaker.clone());
@@ -895,9 +897,10 @@ fn render_loop(
                 match item {
                     Some(MenuItem::Scripts) => {
                         let kept = library::catalog().scripts;
-                        list.open_as("Scripts", ["No scripts yet.", "Ask me to make one."], Cards::Pick);
+                        let names: Vec<String> = kept.iter().map(|s| s.0.clone()).collect();
+                        list.open_with_icons("Scripts", ["No scripts yet.", "Ask me to make one."], icons::shown(&names));
                         list.set_rows(kept.iter().enumerate().map(|(i, (name, what))| Row { key: face_core::planner::Key::Note(i as u32), text: name.clone(), sub: what.clone(), tint: Rgb(142, 142, 147) }).collect());
-                        script_names = kept.into_iter().map(|s| s.0).collect();
+                        script_names = names;
                         screen = Screen::Scripts;
                     }
                     Some(MenuItem::History) => {
