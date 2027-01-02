@@ -326,6 +326,7 @@ impl Voice {
             Rest,
             Check(u32, Instant),
         }
+        let _psram = crate::heap::psram();
         let mut api: Option<Session> = None;
         loop {
             let job = {
@@ -414,6 +415,8 @@ impl Voice {
     }
 
     fn run(&self) {
+        // requests and replies are many small pieces, which would use up internal RAM
+        let _psram = crate::heap::psram();
         let mut turn = 0;
         let mut history = Vec::new();
         let mut located = None;
@@ -678,15 +681,15 @@ impl Voice {
                 };
                 input.push(json!({ "type": "function_call_output", "call_id": c["call_id"], "output": output }));
             }
-        }
-        bail!("Gave up after too many steps")
-    }
             // that is done, and the model thinks next: "Reading a skill" must not stand for all of that
             self.if_live(turn, |b| {
                 if !b.resumed {
                     self.shared.push(Cmd::Working(Some(String::new())));
                 }
             });
+        }
+        bail!("Gave up after too many steps")
+    }
 
     /// Carry out a tool call and return the result for the model, and whether the chat ends after
     /// this reply.

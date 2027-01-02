@@ -1,6 +1,8 @@
 //! Where memory comes from. Rust's allocations go to the C heap, which keeps small ones in internal
 //! RAM; that is scarce, and a script makes thousands of small ones. So everything a script's thread
-//! allocates comes from PSRAM instead, whatever its size.
+//! allocates comes from PSRAM instead, whatever its size. So does what the assistant's threads allocate:
+//! a chat builds its requests and reads the replies as thousands of small pieces, and with those in
+//! internal RAM the cipher found none left for itself.
 
 use esp_idf_svc::sys::{heap_caps_aligned_alloc, heap_caps_malloc, heap_caps_realloc, xTaskGetCurrentTaskHandle, MALLOC_CAP_SPIRAM};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -8,8 +10,9 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-/// The tasks whose memory comes from PSRAM: a running script, one being checked, and the one that draws icons.
-static TASKS: [AtomicPtr<c_void>; 4] = [const { AtomicPtr::new(null_mut()) }; 4];
+/// The tasks whose memory comes from PSRAM: a running script, one being checked, the assistant's two, and
+/// the one that draws icons.
+static TASKS: [AtomicPtr<c_void>; 6] = [const { AtomicPtr::new(null_mut()) }; 6];
 /// What `malloc` aligns to on this chip.
 const ALIGN: usize = 4;
 

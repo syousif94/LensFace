@@ -52,8 +52,14 @@ Input.
 touch()          #{ down, x, y } for the finger now
 tap()            #{ x, y } once for each tap, else ()      let t = tap(); if t != () { t.x }
 swipe()          "left" "right" "up" "down" once for each swipe, else ""
+tap_button(label, x, y, w, h, color)   a button on the screen with its top left at x, y. Call it every frame
+                 after clear(): it draws the button, dims it while a finger is on it, buzzes when it is
+                 pressed, and is true once when the finger lifts on it. Use it for everything the user
+                 presses on the screen rather than drawing a rrect and testing tap() yourself.
+                 Make buttons at least 60 high. A label of "" draws the shape alone, for a picture of your own.
 pressed("a")     true once for each click of the left ("a") or right ("b") button
 button("b")      true while it is held
+                 A click of either button buzzes by itself, so don't call buzz() for one.
 tilt()           #{ pitch, yaw, roll } in degrees: where the face's eyes look, smoothed; not for games
 accel()          #{ x, y, z } in g, along the screen's right, up and out. Lying flat, screen up: 0, 0, 1.
                  Held upright facing you: 0, 1, 0. Tipped so the right edge is lower, x falls toward -1,
@@ -84,12 +90,11 @@ Example:
 let count = load("count");
 if count == () { count = 0; }
 loop {
-    if tap() != () || pressed("b") { count += 1; buzz(30); save("count", count); }
-    if pressed("a") { count = 0; }
     clear("black");
-    ring(233, 233, 190, 10, "dark");
-    arc(233, 233, 190, 10, 0, count % 60 * 6, "orange");
-    bold(`${count}`, 233, 220, 62, "white");
-    text("tap to count", 233, 320, 18, "gray");
+    if tap_button("Count", 153, 290, 160, 64, "orange") || pressed("b") { count += 1; save("count", count); }
+    if pressed("a") { count = 0; }
+    ring(233, 233, 200, 10, "dark");
+    arc(233, 233, 200, 10, 0, count % 60 * 6, "orange");
+    bold(`${count}`, 233, 200, 62, "white");
     show();
 }

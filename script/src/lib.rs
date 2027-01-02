@@ -33,6 +33,21 @@ pub enum Button {
 
 type Done<T> = Result<T, String>;
 
+/// How long the motor runs when a button on the screen is pressed.
+pub const PRESS_BUZZ: u32 = 25;
+/// How much of its colour a button on the screen keeps while a finger is on it.
+const PRESS_DIM: f32 = 0.55;
+
+/// What `tap_button` remembers from one call to the next.
+#[derive(Default)]
+struct Presses {
+    /// The frame the lifts below were read in.
+    read_in: Option<u32>,
+    lifts: Vec<((f32, f32), (f32, f32))>,
+    /// Where the press that was last buzzed for began, so one press buzzes once.
+    buzzed: Option<(f32, f32)>,
+}
+
 /// The board, as a script sees it. Calls that wait (for a frame, a reply, a recording) come back early
 /// once [`stopped`](Host::stopped) is true.
 pub trait Host {
@@ -51,6 +66,14 @@ pub trait Host {
     fn tap(&self) -> Option<(f32, f32)>;
     /// A swipe since the last call: "left", "right", "up" or "down".
     fn swipe(&self) -> Option<&'static str>;
+    /// Where the finger came down, for as long as it stays down.
+    fn press(&self) -> Option<(f32, f32)> {
+        None
+    }
+    /// A finger lifted since the last call: where it had come down and where it left.
+    fn lift(&self) -> Option<((f32, f32), (f32, f32))> {
+        None
+    }
     fn button(&self, b: Button) -> bool;
     /// A click since the last call.
     fn pressed(&self, b: Button) -> bool;
@@ -260,9 +283,57 @@ fn engine(host: Option<Rc<dyn Host>>) -> Engine {
         e.register_fn(name, write);
     }
     e.register_fn("text_width", |s: Dynamic, size: Dynamic| -> Result<FLOAT, Fail> { Ok(canvas::measure(&words(&s), whole(&size)?.clamp(6, 100) as u32, false)) });
+    // --- buttons on the screen: drawn, dimmed under the finger, buzzed when pressed
+    let frame_no = Rc::new(Cell::new(0u32));
+    let presses: Rc<RefCell<Presses>> = Default::default();
+    let (h, p, f) = (host.clone(), push.clone(), frame_no.clone());
+    e.register_fn("tap_button", move |label: Dynamic, x: Dynamic, y: Dynamic, w: Dynamic, ht: Dynamic, c: &str| -> Result<bool, Fail> {
+        let (x, y, w, ht) = (num(&x)?, num(&y)?, num(&w)?.max(1.0), num(&ht)?.max(1.0));
+        let inside = |(px, py): (f32, f32)| px >= x && px < x + w && py >= y && py < y + ht;
+        let mut st = presses.borrow_mut();
+        if st.read_in != Some(f.get()) {
+            // lifts are read once a frame, so every button drawn in it sees them
+            st.read_in = Some(f.get());
+            st.lifts.clear();
+            while let Some(l) = h.lift() {
+                if st.lifts.len() < 8 {
+                    st.lifts.push(l);
+                }
+            }
+        }
+        let began = h.press().filter(|o| inside(*o));
+        let now = h.touch();
+        let held = began.is_some() && now.down && inside((now.x, now.y));
+        let tapped = st.lifts.iter().find(|(o, l)| inside(*o) && inside(*l)).map(|(o, _)| *o);
+        // a press so short that it was never seen held still buzzes
+        if let Some(o) = began.or(tapped).filter(|o| st.buzzed != Some(*o)) {
+            h.buzz(PRESS_BUZZ);
+            st.buzzed = Some(o);
+        }
+        if tapped.is_some() {
+            st.buzzed = None;
+        }
+        let (mut fill, alpha) = canvas::ink(c);
+        if held {
+            let dim = |v: u8| (v as f32 * PRESS_DIM) as u8;
+            fill = face_core::config::Rgb(dim(fill.0), dim(fill.1), dim(fill.2));
+        }
+        p(Draw::Poly(canvas::round_rect(x, y, w, ht, (w.min(ht) * 0.3).min(22.0)), (fill, alpha)));
+        let s = words(&label);
+        if !s.is_empty() {
+            // the largest size that fits, in whichever of black and white shows on the colour
+            let size = [42, 30, 24, 20, 18, 16, 14, 12].into_iter().find(|z| *z as f32 <= ht * 0.5 && canvas::measure(&s, *z, true) <= w - 12.0).unwrap_or(10);
+            let light = fill.0 as u32 * 3 + fill.1 as u32 * 6 + fill.2 as u32 > 1500;
+            let ink = canvas::ink(if light { "black" } else { "white" });
+            p(Draw::Text { s, x: x + w / 2.0, y: y + ht / 2.0, size, bold: true, align: Align::Center, ink: (ink.0, if held { 0.7 } else { 1.0 }) });
+        }
+        Ok(tapped.is_some())
+    });
+
     let (h, l) = (host.clone(), list.clone());
     e.register_fn("show", move || -> Result<(), Fail> {
         h.present(l.borrow().clone());
+        frame_no.set(frame_no.get().wrapping_add(1));
         // a frame is where a script is most often stopped, so it ends here and not some steps later
         if h.stopped() {
             return Err(EvalAltResult::ErrorTerminated(Dynamic::UNIT, Position::NONE).into());

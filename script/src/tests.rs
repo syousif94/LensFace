@@ -9,6 +9,9 @@ struct Pretend {
     frames: RefCell<Vec<Vec<Draw>>>,
     stop_after: usize,
     taps: RefCell<Vec<(f32, f32)>>,
+    /// Where a finger is down and came down, for the frames in the range.
+    finger: Cell<Option<(usize, usize, f32, f32)>>,
+    lifts: RefCell<Vec<((f32, f32), (f32, f32))>>,
     clicks: RefCell<Vec<Button>>,
     kept: RefCell<HashMap<String, String>>,
     log: RefCell<Vec<String>>,
@@ -33,7 +36,23 @@ impl Host for Pretend {
         self.frames.borrow_mut().push(list);
     }
     fn touch(&self) -> Touch {
-        Touch { down: true, x: 100.0, y: 200.0 }
+        match self.press() {
+            Some((x, y)) => Touch { down: true, x, y },
+            None if self.finger.get().is_some() => Touch::default(),
+            None => Touch { down: true, x: 100.0, y: 200.0 },
+        }
+    }
+    fn press(&self) -> Option<(f32, f32)> {
+        let n = self.frames.borrow().len();
+        self.finger.get().filter(|f| (f.0..f.1).contains(&n)).map(|f| (f.2, f.3))
+    }
+    fn lift(&self) -> Option<((f32, f32), (f32, f32))> {
+        // the finger of `finger` lifts where it came down, once its frames are over
+        if let Some(f) = self.finger.get().filter(|f| self.frames.borrow().len() >= f.1) {
+            self.finger.set(None);
+            return Some(((f.2, f.3), (f.2, f.3)));
+        }
+        self.lifts.borrow_mut().pop()
     }
     fn tap(&self) -> Option<(f32, f32)> {
         self.taps.borrow_mut().pop()
@@ -117,27 +136,73 @@ fn the_example_in_the_guide_runs_and_draws() {
     let example = GUIDE.split("Example:\n").nth(1).unwrap();
     check(example).unwrap();
     let h = Pretend::stopping_after(5);
-    h.taps.borrow_mut().extend([(10.0, 10.0), (20.0, 20.0)]);
+    // two presses of the button on the screen, too short to be seen held
+    h.lifts.borrow_mut().extend([((200.0, 300.0), (201.0, 301.0)), ((250.0, 330.0), (250.0, 330.0))]);
     h.clicks.borrow_mut().push(Button::B);
     assert_eq!(run(example, h.clone()), Ok(()));
     assert_eq!(h.frames.borrow().len(), 5);
-    // two taps and a click of the right button, each saved and buzzed
-    assert_eq!(h.kept.borrow()["count"], "3");
-    assert_eq!(h.buzzed.get(), 90);
+    // both lifts come in one frame and are one press of the button there; with the click of the
+    // right button that is two, and the press on the screen buzzed
+    assert_eq!(h.kept.borrow()["count"], "2");
+    assert_eq!(h.buzzed.get(), PRESS_BUZZ);
     let last = h.frames.borrow().last().unwrap().clone();
     assert!(matches!(last[0], Draw::Clear(_)));
-    assert!(last.iter().any(|d| matches!(d, Draw::Text { s, size: 62, bold: true, .. } if s == "3")));
+    assert!(last.iter().any(|d| matches!(d, Draw::Text { s, size: 62, bold: true, .. } if s == "2")));
     // a frame holds one frame's shapes, not every frame's so far
-    assert_eq!(last.len(), 5);
+    assert_eq!(last.len(), 6);
     let (mut canvas, mut f, mut ras) = (canvas::Canvas::new(), Frame::new(466, 466), Raster::new());
     assert_eq!(canvas.render(last.clone(), &mut f, &mut ras), Some((0, 465)));
-    assert_ne!(f.get(233, 43), [0; 3]);
+    assert_ne!(f.get(233, 33), [0; 3]);
 
     // the count is there the next time it runs
     let again = Pretend::stopping_after(1);
     again.kept.borrow_mut().insert("count".into(), "3".into());
     run(example, again.clone()).unwrap();
     assert!(again.frames.borrow()[0].iter().any(|d| matches!(d, Draw::Text { s, .. } if s == "3")));
+}
+
+#[test]
+fn a_button_on_the_screen_dims_under_the_finger_and_buzzes_once() {
+    let code = r##"
+        let taps = 0;
+        loop {
+            clear("black");
+            if tap_button("Go", 100, 100, 200, 80, "#c86432") { taps += 1; }
+            if tap_button("No", 100, 300, 200, 80, "blue") { taps += 100; }
+            if taps > 0 { print(taps); taps = 0; }
+            show();
+        }
+    "##;
+    let h = Pretend::stopping_after(6);
+    // the finger is on "Go" while frames 1 to 3 are made, and has lifted when frame 4 is
+    h.finger.set(Some((1, 4, 150.0, 140.0)));
+    let fill = |frame: &Vec<Draw>, nth: usize| match &frame[nth] {
+        Draw::Poly(_, ink) => ink.0,
+        _ => panic!("not a shape"),
+    };
+    assert_eq!(run(code, h.clone()), Ok(()));
+    let frames = h.frames.borrow();
+    assert_eq!(fill(&frames[0], 1), face_core::config::Rgb(200, 100, 50));
+    assert_eq!(fill(&frames[1], 1), face_core::config::Rgb(110, 55, 27));
+    assert_eq!(fill(&frames[3], 1), face_core::config::Rgb(110, 55, 27));
+    assert_eq!(fill(&frames[4], 1), face_core::config::Rgb(200, 100, 50));
+    // the other button never changed, and one press is one buzz
+    assert!(frames.iter().all(|f| fill(f, 3) == face_core::config::Rgb(10, 132, 255)));
+    assert_eq!(h.buzzed.get(), PRESS_BUZZ);
+    // it counted once, when the finger lifted
+    assert_eq!(*h.log.borrow(), ["1"]);
+}
+
+/// The game kept as an example of a script written for speed: it starts, and draws its bricks.
+#[test]
+fn the_example_game_runs() {
+    let board = Pretend::stopping_after(6);
+    run(include_str!("../examples/brick-breaker.rhai"), board.clone()).unwrap();
+    let frames = board.frames.borrow();
+    assert_eq!(frames.len(), 6);
+    // the ring, three walls, twenty bricks with a highlight each, the paddle and the ball, two lines of
+    // text and the panel that says how to serve
+    assert!(frames[5].len() > 50, "{} shapes", frames[5].len());
 }
 
 #[test]
@@ -319,16 +384,4 @@ fn dates_come_out_right() {
     assert_eq!(civil(0, 0), [1970, 1, 1, 0, 0, 0, 4]);
     assert_eq!(civil(1_798_761_600, 0), [2027, 1, 1, 0, 0, 0, 5]);
     assert_eq!(civil(1_709_210_096, 3600), [2024, 2, 29, 13, 34, 56, 4]);
-}
-
-/// The game kept as an example of a script written for speed: it starts, and draws its bricks.
-#[test]
-fn the_example_game_runs() {
-    let board = Pretend::stopping_after(6);
-    run(include_str!("../examples/brick-breaker.rhai"), board.clone()).unwrap();
-    let frames = board.frames.borrow();
-    assert_eq!(frames.len(), 6);
-    // the ring, three walls, twenty bricks with a highlight each, the paddle and the ball, two lines of
-    // text and the panel that says how to serve
-    assert!(frames[5].len() > 50, "{} shapes", frames[5].len());
 }

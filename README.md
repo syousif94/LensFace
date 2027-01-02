@@ -336,8 +336,8 @@ keep values between runs; and read and write the I2C bus the board's chips are o
 ```
 let count = 0;
 loop {
-    if tap() != () || pressed("b") { count += 1; buzz(30); }
     clear("black");
+    if tap_button("Count", 153, 290, 160, 64, "orange") || pressed("b") { count += 1; }
     bold(`${count}`, 233, 220, 62, "white");
     show();
 }
@@ -345,6 +345,9 @@ loop {
 
 To try a script without a face, `cargo run -p face-sim --bin script-demo -- my.rhai out.png` runs it with
 stand-ins for the hardware and saves the frame it drew.
+
+Presses are felt and seen: a click of either button gives a short buzz while a script runs, and a button
+drawn with `tap_button` dims under the finger and buzzes as it is pressed.
 
 ## HTTP API
 

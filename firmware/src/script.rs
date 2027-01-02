@@ -48,6 +48,10 @@ struct State {
     frame: Option<Vec<Draw>>,
     shown: u32,
     touch: Touch,
+    /// Where the finger that is down came down, and where it was last seen.
+    press: Option<((f32, f32), (f32, f32))>,
+    /// Fingers that have lifted: where each came down and where it left.
+    lifts: VecDeque<((f32, f32), (f32, f32))>,
     taps: VecDeque<(f32, f32)>,
     swipes: VecDeque<&'static str>,
     held: (bool, bool),
@@ -155,6 +159,19 @@ impl Runtime {
     pub fn feed(&self, i: Inputs) {
         let mut s = self.lock();
         s.touch = Touch { down: i.touch.0, x: i.touch.1, y: i.touch.2 };
+        // followed here, at the screen's pace, so a short press isn't lost on a slow script
+        let at = (i.touch.1, i.touch.2);
+        match (i.touch.0, s.press) {
+            (true, None) => s.press = Some((at, at)),
+            (true, Some((began, _))) => s.press = Some((began, at)),
+            (false, Some(lift)) => {
+                s.press = None;
+                if s.lifts.len() < 8 {
+                    s.lifts.push_back(lift);
+                }
+            }
+            (false, None) => {}
+        }
         // a script that never asks must not collect them without end
         if let Some(t) = i.tap.filter(|_| s.taps.len() < 8) {
             s.taps.push_back(t);
@@ -167,6 +184,11 @@ impl Runtime {
             Some(Button::A) => s.clicks.0 = (s.clicks.0 + 1).min(8),
             Some(Button::B) => s.clicks.1 = (s.clicks.1 + 1).min(8),
             None => {}
+        }
+        if i.click.is_some() {
+            // a click is felt, whatever the script does with it
+            let until = Instant::now() + Duration::from_millis(lens_script::PRESS_BUZZ as u64);
+            s.buzz_until = Some(s.buzz_until.map_or(until, |t| t.max(until)));
         }
         (s.tilt, s.motion, s.battery, s.mic) = (i.tilt, i.motion, i.battery, i.mic);
     }
@@ -299,6 +321,14 @@ impl Host for Board {
 
     fn swipe(&self) -> Option<&'static str> {
         self.rt().lock().swipes.pop_front()
+    }
+
+    fn press(&self) -> Option<(f32, f32)> {
+        self.rt().lock().press.map(|p| p.0)
+    }
+
+    fn lift(&self) -> Option<((f32, f32), (f32, f32))> {
+        self.rt().lock().lifts.pop_front()
     }
 
     fn button(&self, b: Button) -> bool {
