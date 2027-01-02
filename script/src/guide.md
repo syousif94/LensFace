@@ -12,9 +12,28 @@ radians, atan2(y, x), sqrt(x), abs(x), min(a, b), max(a, b), PI(). There are no 
 see variables outside themselves, so pass what they need and return what changed.
 
 A script usually sets up, then loops: read input, draw the whole frame, call show().
-The chip is small: a frame has time for a few thousand steps, so keep the work in the loop light. Reading
-bricks[i].alive is quick; let b = bricks[i] copies the whole map, and for b in bricks copies the whole list.
-Only the rows that changed since the last frame are redrawn, so a frame that moves little is cheap.
+
+Speed. The chip is small and show() aims at 30 frames a second, so the loop has to be light. What it costs,
+in plain steps (adding, comparing, reading a variable or list[i]): a drawing call about a hundred, making a
+map or a text dozens, copying a map or a list more the bigger it is. So the shapes drawn each frame decide
+the speed first, and copies second. A game that feels slow is nearly always doing one of these:
+- Too many shapes. Count the drawing calls in a frame and keep them under 40. A highlight or shadow on each of
+  20 bricks is 20 more calls; leave it out or put it on a few.
+- A list of maps. for b in bricks copies the whole list, let b = bricks[i] copies a whole map, and passing a
+  list to a function copies it too. Keep one flat list for each property instead: xs[i], ys[i], alive[i].
+  If you do keep maps, read bricks[i].x in place and loop with for i in 0..bricks.len().
+- Testing everything against everything. For things on a grid, work out from the ball's position which cells
+  it can touch and test only those:  let col = to_int((bx - X0) / CELL_W);  let i = row * COLS + col;
+  Otherwise ask one cheap question first (is the ball above the lowest brick at all?) and skip the loop.
+- Working out again what didn't change. Positions, sizes and colours of things that stay put are worked out
+  once, before the loop. Keep a count (left -= 1) instead of counting in a loop. `SCORE ${score}` makes a
+  new text: keep it in a variable and make it again only when the score changes.
+- Asking the board more than needed. accel(), gyro(), tilt() and touch() each make a map: call the one you
+  need once a frame and keep the answer, and don't call one whose answer this frame doesn't use.
+Only the rows that changed since the last frame are redrawn and sent to the screen, so small things moving
+are cheap wherever they are, and something tall or screen-wide that changes every frame (a scrolling
+background, a ring that pulses) costs the most. To find what is slow, take millis() before and after a part
+of the loop and print() the difference every 30 frames; it turns up in the script log.
 
 Drawing. x grows to the right and y downward; the middle is 233, 233, and the corners are outside the round
 glass, so keep things within about 220 pixels of the middle. Colours are names (black white red orange

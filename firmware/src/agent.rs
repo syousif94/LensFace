@@ -36,7 +36,8 @@ const ROLE: &str = "You are Lens, a small friendly robot with a face, in a spoke
     Scripts are small programs that run on your screen and hardware: games, counters, timers, displays, anything the \
     user wants to see or touch. Read the scripting skill before you write or change one, save it with the script tool, \
     fix what the tool reports, and run it when the user asks. To change a script, read it and save all of it again \
-    under the same name. A script takes over the screen once this conversation ends.";
+    under the same name; read the script and the scripting skill in the same step, not one after the other, which \
+    keeps the user waiting. A script takes over the screen once this conversation ends.";
 
 const MAC: &str = "You can run shell commands on the user's Mac with the mac tool. Without write it runs in a sandbox that \
     can read files and run programs but can't change anything or use the network: use it freely to look around, with \

@@ -24,7 +24,7 @@ image=target/lensface-fw.bin
 full=target/lensface-full.bin
 # with the table, or espflash measures the image against a 4 MB default layout and refuses it
 espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv "$out/lensface-fw" "$image"
-espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 16mb \
+espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 16mb --flash-mode qio \
     --bootloader "$out/bootloader.bin" --partition-table partitions.csv "$out/lensface-fw" "$full"
 
 git push origin HEAD

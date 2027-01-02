@@ -35,25 +35,33 @@ pub enum Draw {
 /// A colour by name or as `#rgb`, `#rrggbb` or `#rrggbbaa`. Anything else is white.
 pub fn ink(s: &str) -> Ink {
     let s = s.trim();
-    let named = match s.to_ascii_lowercase().as_str() {
-        "black" => Some(Rgb(0, 0, 0)),
-        "white" => Some(Rgb(255, 255, 255)),
-        "red" => Some(Rgb(255, 69, 58)),
-        "orange" => Some(Rgb(255, 159, 10)),
-        "yellow" => Some(Rgb(255, 214, 10)),
-        "green" => Some(Rgb(48, 209, 88)),
-        "teal" | "cyan" => Some(Rgb(100, 210, 255)),
-        "blue" => Some(Rgb(10, 132, 255)),
-        "purple" => Some(Rgb(191, 90, 242)),
-        "pink" => Some(Rgb(255, 55, 95)),
-        "gray" | "grey" => Some(Rgb(142, 142, 147)),
-        "dark" => Some(Rgb(36, 36, 38)),
-        _ => None,
-    };
-    if let Some(c) = named {
-        return (c, 1.0);
+    // this runs for every shape of every frame, so nothing is copied to compare
+    const NAMED: [(&str, Rgb); 14] = [
+        ("black", Rgb(0, 0, 0)),
+        ("white", Rgb(255, 255, 255)),
+        ("red", Rgb(255, 69, 58)),
+        ("orange", Rgb(255, 159, 10)),
+        ("yellow", Rgb(255, 214, 10)),
+        ("green", Rgb(48, 209, 88)),
+        ("teal", Rgb(100, 210, 255)),
+        ("cyan", Rgb(100, 210, 255)),
+        ("blue", Rgb(10, 132, 255)),
+        ("purple", Rgb(191, 90, 242)),
+        ("pink", Rgb(255, 55, 95)),
+        ("gray", Rgb(142, 142, 147)),
+        ("grey", Rgb(142, 142, 147)),
+        ("dark", Rgb(36, 36, 38)),
+    ];
+    if let Some(hex) = s.strip_prefix('#') {
+        return hex_ink(hex);
     }
-    let hex = s.strip_prefix('#').unwrap_or(s);
+    match NAMED.iter().find(|(name, _)| s.eq_ignore_ascii_case(name)) {
+        Some((_, c)) => (*c, 1.0),
+        None => hex_ink(s),
+    }
+}
+
+fn hex_ink(hex: &str) -> Ink {
     let digit = |i: usize| hex.as_bytes().get(i).and_then(|b| (*b as char).to_digit(16)).map(|d| d as u8);
     let pair = |i: usize| Some(digit(i)? * 16 + digit(i + 1)?);
     let parsed = match hex.len() {
@@ -325,6 +333,20 @@ impl Canvas {
         }
     }
 
+    /// The runs of rows the last [`render`](Canvas::render) changed, first and last of each. Runs less
+    /// than `gap` rows apart come as one: sending a few rows that didn't change costs less than
+    /// starting again.
+    pub fn changed(&self, gap: usize) -> Vec<(usize, usize)> {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (y, _) in self.dirty.iter().enumerate().filter(|(_, d)| **d) {
+            match runs.last_mut() {
+                Some(r) if y <= r.1 + gap => r.1 = y,
+                _ => runs.push((y, y)),
+            }
+        }
+        runs
+    }
+
     /// Show the list on the screen again without its last `n` shapes.
     pub fn drop_last(&mut self, n: usize, f: &mut Frame, ras: &mut Raster) -> Rows {
         let mut list = self.prev.clone();
@@ -366,7 +388,10 @@ impl Canvas {
             let mut band = core::mem::take(&mut self.band);
             (band.w, band.h) = (f.w, bottom - top + 1);
             band.px.resize(band.w * band.h, [0; 3]);
-            band.px.copy_from_slice(&f.px[top * f.w..(bottom + 1) * f.w]);
+            // a list that begins by clearing paints every pixel of the band, so what is there needn't come along
+            if !matches!(list.first(), Some(Draw::Clear(_))) {
+                band.px.copy_from_slice(&f.px[top * f.w..(bottom + 1) * f.w]);
+            }
             paint(&list, &rows, &mut band, ras, top, bottom);
             f.px[top * f.w..(bottom + 1) * f.w].copy_from_slice(&band.px);
             self.band = band;
@@ -427,6 +452,19 @@ mod tests {
         assert_eq!(c.render(frame(120.0), &mut f, &mut ras), Some((100, 130)));
         assert_eq!(f.get(120, 125), [255; 3]);
         assert_eq!(f.get(120, 105), [0; 3]);
+    }
+
+    #[test]
+    fn rows_that_changed_come_as_runs() {
+        let (mut c, mut f, mut ras) = (Canvas::new(), Frame::new(466, 466), Raster::new());
+        let frame = |a: f32, b: f32| {
+            alloc::vec![Draw::Clear(Rgb::BLACK), Draw::Poly(rect(100.0, a, 50.0, 10.0), (Rgb::WHITE, 1.0)), Draw::Poly(rect(100.0, b, 50.0, 10.0), (Rgb::WHITE, 1.0))]
+        };
+        c.render(frame(100.0, 300.0), &mut f, &mut ras);
+        assert_eq!(c.changed(16), [(0, 465)]);
+        assert_eq!(c.render(frame(104.0, 302.0), &mut f, &mut ras), Some((100, 312)));
+        assert_eq!(c.changed(16), [(100, 114), (300, 312)]);
+        assert_eq!(c.changed(400), [(100, 312)]);
     }
 
     /// A frame drawn by its changed rows must be the frame drawn whole.

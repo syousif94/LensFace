@@ -681,6 +681,12 @@ impl Voice {
         }
         bail!("Gave up after too many steps")
     }
+            // that is done, and the model thinks next: "Reading a skill" must not stand for all of that
+            self.if_live(turn, |b| {
+                if !b.resumed {
+                    self.shared.push(Cmd::Working(Some(String::new())));
+                }
+            });
 
     /// Carry out a tool call and return the result for the model, and whether the chat ends after
     /// this reply.

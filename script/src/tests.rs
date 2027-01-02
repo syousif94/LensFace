@@ -320,3 +320,15 @@ fn dates_come_out_right() {
     assert_eq!(civil(1_798_761_600, 0), [2027, 1, 1, 0, 0, 0, 5]);
     assert_eq!(civil(1_709_210_096, 3600), [2024, 2, 29, 13, 34, 56, 4]);
 }
+
+/// The game kept as an example of a script written for speed: it starts, and draws its bricks.
+#[test]
+fn the_example_game_runs() {
+    let board = Pretend::stopping_after(6);
+    run(include_str!("../examples/brick-breaker.rhai"), board.clone()).unwrap();
+    let frames = board.frames.borrow();
+    assert_eq!(frames.len(), 6);
+    // the ring, three walls, twenty bricks with a highlight each, the paddle and the ball, two lines of
+    // text and the panel that says how to serve
+    assert!(frames[5].len() > 50, "{} shapes", frames[5].len());
+}

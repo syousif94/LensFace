@@ -23,11 +23,14 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
 
 # --- Rendering streams the PSRAM frame/plate; bigger cache lines make those bursts cheaper.
-# The script engine is a lot of code that runs from flash: the larger instruction cache keeps more of it to hand.
+# Both caches are carved out of internal RAM, which the cipher needs to reach OpenRouter, so they can't
+# simply grow. 32 KB each is 16 KB less of it than 16 KB + 64 KB, and far quicker: the script engine is a
+# lot of code that runs from flash, and with 16 KB for instructions a script ran at a quarter of the
+# speed (a map or a shape took 4 to 8 times as long). The face draws as fast with 32 KB for data.
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_8WAYS=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_LINE_32B=y
-CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 
 # --- TLS for OpenRouter
@@ -72,3 +75,10 @@ CONFIG_LWIP_DHCP_DOES_NOT_CHECK_OFFERED_IP=y
 # --- Files (src/disk.rs): chats, skills and scripts in a FAT volume after the wake word's region.
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=64
+
+# --- Code runs from flash through a small cache, and a script and the screen take turns refilling it.
+# Four data lines instead of two make each refill quicker (a script's frame took a quarter less). The
+# bootloader is what switches the flash over, so this needs the bootloader built here, written over USB
+# with `--flash-mode qio` (see .cargo/config.toml and scripts/release.sh). A face updated over Wi-Fi keeps
+# the bootloader it has and goes on reading with two lines, which works as before.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y

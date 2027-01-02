@@ -66,6 +66,10 @@ use std::time::{Duration, Instant};
 static HEAP: heap::Heap = heap::Heap;
 
 const FRAME_TIME: Duration = Duration::from_millis(33); // ~30 fps cap
+/// Changed rows of a script's frame this far apart are sent to the panel as strips of their own.
+const SEND_APART: usize = 24;
+/// The longest the screen waits for a script's next frame before it looks at the buttons again.
+const SCRIPT_WAIT: Duration = Duration::from_millis(66);
 /// How long a script's screen says how to leave it.
 const EXIT_HINT: Duration = Duration::from_secs(3);
 const STATUS_PERIOD: Duration = Duration::from_secs(1);
@@ -221,7 +225,12 @@ fn spawn_psram(name: &str, stack: usize, f: impl FnOnce() + Send + 'static) -> R
 
 /// As [`spawn_psram`] with a FreeRTOS priority; the others run at 5.
 fn spawn_psram_at(name: &str, stack: usize, priority: u8, f: impl FnOnce() + Send + 'static) -> Result<()> {
-    ThreadSpawnConfiguration { stack_alloc_caps: MallocCap::Spiram | MallocCap::Cap8bit, priority, ..Default::default() }.set()?;
+    spawn_psram_on(name, stack, priority, None, f)
+}
+
+/// As [`spawn_psram_at`], kept to one core when `core` is given.
+fn spawn_psram_on(name: &str, stack: usize, priority: u8, core: Option<Core>, f: impl FnOnce() + Send + 'static) -> Result<()> {
+    ThreadSpawnConfiguration { stack_alloc_caps: MallocCap::Spiram | MallocCap::Cap8bit, priority, pin_to_core: core, ..Default::default() }.set()?;
     let spawned = std::thread::Builder::new().name(name.into()).stack_size(stack).spawn(f);
     ThreadSpawnConfiguration::default().set()?;
     spawned?;
@@ -1045,6 +1054,9 @@ fn render_loop(
                 let hint = script_began.is_some_and(|t| t.elapsed() < EXIT_HINT);
                 match shared.script.take_frame() {
                     Some(mut shapes) => {
+                        // the script goes on to its next frame while this one is drawn and sent: done one
+                        // after the other, a frame took the script's time and the drawing's added up
+                        shared.script.shown();
                         if hint {
                             use face_core::canvas::{ink, round_rect, Align, Draw};
                             shapes.push(Draw::Poly(round_rect(113.0, 396.0, 240.0, 30.0, 15.0), ink("#000000cc")));
@@ -1052,10 +1064,7 @@ fn render_loop(
                         }
                         hinted = hint;
                         drew_script = true;
-                        let rows = canvas.render(shapes, &mut frame, &mut ui_raster);
-                        // the script goes on to its next frame while this one is sent
-                        shared.script.shown();
-                        rows
+                        canvas.render(shapes, &mut frame, &mut ui_raster)
                     }
                     None if hinted && !hint => {
                         hinted = false;
@@ -1071,7 +1080,14 @@ fn render_loop(
         };
         let t1 = t0;
         let t2 = Instant::now();
-        if let Some(rows) = rows {
+        if rows.is_some() && screen == Screen::Script {
+            // a ball high up and a paddle low down are two strips, not everything between them
+            for run in canvas.changed(SEND_APART) {
+                if let Err(e) = display.flush(&frame, run) {
+                    error!("display: {e}");
+                }
+            }
+        } else if let Some(rows) = rows {
             if let Err(e) = display.flush(&frame, rows) {
                 error!("display: {e}");
             }
@@ -1108,7 +1124,15 @@ fn render_loop(
             stats = (0, Duration::ZERO, Instant::now());
             parts = [Duration::ZERO; 3];
         }
-        if el < FRAME_TIME && screen == Screen::Script && !std::mem::take(&mut drew_script) {
+        if screen == Screen::Script && std::mem::take(&mut drew_script) {
+            // The script is working on its next frame, on this core. Going round again before it is
+            // ready would take that time from it, so wait for the frame, and no less than a frame's time.
+            shared.script.wait_frame(SCRIPT_WAIT.saturating_sub(el));
+            let el = start.elapsed();
+            if el < FRAME_TIME {
+                std::thread::sleep(FRAME_TIME - el);
+            }
+        } else if el < FRAME_TIME && screen == Screen::Script {
             // the script's next frame is shown as soon as it is ready, not a whole frame later
             shared.script.wait_frame(FRAME_TIME - el);
         } else if el < FRAME_TIME {

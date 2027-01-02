@@ -44,7 +44,7 @@ pub trait Host {
     }
     /// Called every few thousand steps, to let other threads run.
     fn breathe(&self) {}
-    /// Show this frame and wait until it is on the screen.
+    /// Hand this frame over, and wait until the screen has taken it to draw.
     fn present(&self, list: Vec<Draw>);
     fn touch(&self) -> Touch;
     /// A tap since the last call.

@@ -182,7 +182,7 @@ impl Runtime {
         let _ = self.1.wait_timeout_while(s, wait, |s| s.frame.is_none() && s.running.is_some() && !s.stop);
     }
 
-    /// The frame is on the screen; the script goes on.
+    /// The frame was taken to be drawn; the script goes on.
     pub fn shown(&self) {
         let mut s = self.lock();
         s.shown = s.shown.wrapping_add(1);
@@ -493,8 +493,10 @@ pub fn launch(shared: &Arc<Shared>, speaker: &Speaker, name: &str) -> Result<()>
         shared.script.2.store(false, std::sync::atomic::Ordering::Release);
     }
     let (sh, sp, n) = (shared.clone(), speaker.clone(), name.clone());
-    // below the render and audio threads, so a script that never rests can't stall them
-    let spawned = crate::spawn_psram_at("script", RUN_STACK, 4, move || {
+    // Below the render and audio threads, so a script that never rests can't stall them. On the render
+    // thread's core: the two take turns there. Side by side on two cores they push each other's code
+    // out of the one small instruction cache, and a script then runs at half the speed.
+    let spawned = crate::spawn_psram_on("script", RUN_STACK, 4, Some(esp_idf_svc::hal::cpu::Core::Core1), move || {
         info!("script {n}: started");
         let result = {
             // the engine and everything the script makes is gone before this is

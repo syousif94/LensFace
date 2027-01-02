@@ -4,7 +4,9 @@ target = "xtensa-esp32s3-espidf"
 [target.xtensa-esp32s3-espidf]
 linker = "ldproxy"
 # Clearing otadata makes the bootloader start the slot USB writes to, whichever one an update left active.
-runner = "espflash flash --monitor --partition-table partitions.csv --erase-parts otadata"
+# The bootloader built here reads the flash over four lines (see sdkconfig.defaults); espflash's own doesn't.
+# It is the release build's, so build that once before a first `cargo run`.
+runner = "espflash flash --monitor --partition-table partitions.csv --erase-parts otadata --flash-mode qio --bootloader target/xtensa-esp32s3-espidf/release/bootloader.bin"
 rustflags = ["--cfg", "espidf_time64"]
 
 [unstable]
