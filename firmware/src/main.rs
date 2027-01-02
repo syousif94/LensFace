@@ -561,7 +561,14 @@ fn render_loop(
         };
 
         let mut bev = buttons.as_mut().map(|b| b.poll()).unwrap_or(BtnEv::None);
+        // a press sent from LensFlash or the iPhone app counts as one of the buttons' own
+        let remote = shared.remote.take_button();
+        if bev == BtnEv::None {
+            bev = remote.unwrap_or(BtnEv::None);
+        }
         if asleep {
+            // the touch screen is off while asleep, for a touch sent from afar too
+            shared.remote.clear_touch();
             let held = |b: &Option<input::Buttons>| b.as_ref().is_some_and(|b| b.state() != (false, false));
             // read twice, so a bouncing contact doesn't count
             let press = held(&buttons) && {
@@ -569,7 +576,8 @@ fn render_loop(
                 held(&buttons)
             };
             let wanted = shared.script.wanted() || shared.pairing_asked().is_some() || shared.ask.lock().unwrap().is_some();
-            if !press && ring.is_none() && sleep_asked != Some(false) && !wanted {
+            // like a press of a button, one sent from afar only wakes the screen
+            if !press && remote.is_none() && ring.is_none() && sleep_asked != Some(false) && !wanted {
                 // Wait for a button, or for the next look at the timers and the battery light. The chip
                 // dozes meanwhile.
                 let phase = booted.elapsed().as_millis() % BLINK_EVERY;
@@ -624,6 +632,11 @@ fn render_loop(
         }
 
         let tp = touch.poll();
+        // a finger on the screen comes before a touch played from LensFlash or the iPhone app
+        let tp = match shared.remote.finger() {
+            Some((down, x, y)) if !tp.down => input::TouchPoint { down, x, y },
+            _ => tp,
+        };
         let mut ev = gesture.feed(tp.down, tp.x as f32, tp.y as f32, dt);
         if matches!(ev, Ev::Tap { .. }) {
             taps += 1;

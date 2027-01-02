@@ -9,10 +9,19 @@ In LensFlash choose "Add by Address" and give 127.0.0.1:8099 (or pass --bonjour 
 the network; that uses the system's dns-sd tool). Pairing is accepted by itself two seconds
 after it is asked for, as if the watch's right button had been pressed. Its screen shows two
 eyes that look from side to side and blink; --asleep switches the screen off, and --old leaves
-out what older firmware lacks (the screen, the log, questions typed on the Mac, and firmware over Wi-Fi). To pair without
+out what older firmware lacks (the screen, the log, questions typed on the Mac, touches and button presses
+from the iPhone, and firmware over Wi-Fi). To pair without
 touching the window, start the app with the address:
 
     LensFlash.app/Contents/MacOS/LensFlash -pairWith 127.0.0.1:8099
+
+For the iPhone app, --mac PORT also stands in for LensFlash on a Mac, as far as an iPhone sees
+it: it answers /v1/phone/… on that port, lets an iPhone that asks pair two seconds later (one
+whose name contains "deny-me" is declined), and hands it this pretend watch's pairing. It runs no
+commands. With --bonjour it is announced as "Pretend Mac"; or start the app with its address:
+
+    python3 Tests/fake-watch.py --pair 127.0.0.1:9:$(printf 'a%.0s' {1..64}) --mac 47900
+    xcrun simctl launch booted com.syousif.LensFace -pairWithMac 127.0.0.1:47900
 
 Once paired, ask the Mac to run a command the way the watch's agent would:
 
@@ -45,8 +54,9 @@ VERSION = "0.9.0-fake"
 SIDE = 466
 
 
-def screen_frame(now):
-    """The screen as /api/screen sends it: black, with two white eyes that drift and blink."""
+def screen_frame(now, white=(255, 255, 255)):
+    """The screen as /api/screen sends it: black, with two white eyes that drift and blink.
+    The eyes take another colour for a moment after a touch or a button press sent to /api/input."""
     look = int(36 * math.sin(now * 1.6))
     lift = int(10 * math.sin(now * 0.9))
     # A blink every four seconds, a fifth of a second long.
@@ -67,7 +77,7 @@ def screen_frame(now):
         if count:
             runs.append((count, colour))
 
-    black, white, blue = (0, 0, 0), (255, 255, 255), (45, 125, 245)
+    black, blue = (0, 0, 0), (45, 125, 245)
     for y in range(SIDE):
         dy = y - middle
         if abs(dy) > half_height:
@@ -149,11 +159,18 @@ class Watch:
         self.running = None
         self.error = None
         self.log = []
+        self.input = None       # (colour, when): the last touch or button press sent to /api/input
 
     def save(self):
         with open(self.state_file, "w") as file:
             json.dump({"paired": self.paired}, file)
         os.chmod(self.state_file, 0o600)
+
+    def tint(self):
+        """The colour of the eyes: white, or the colour of an input of the last second and a half."""
+        if self.input and time.time() - self.input[1] < 1.5:
+            return self.input[0]
+        return (255, 255, 255)
 
     def note(self, line):
         self.lines = (self.lines + ["%7.1f %s" % (time.time() - self.started, line)])[-200:]
@@ -264,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/screen" and not watch.old:
             if watch.asleep:
                 return self.answer({"error": "asleep"}, 409)
-            self.send(screen_frame(time.time() - watch.started), "application/octet-stream")
+            self.send(screen_frame(time.time() - watch.started, watch.tint()), "application/octet-stream")
             watch.frames += 1
             if watch.frames % 20 == 0:
                 print("  %d screens sent, %.1f s after starting" % (watch.frames, time.time() - watch.started))
@@ -341,6 +358,11 @@ class Handler(BaseHTTPRequestHandler):
             code = pairing_code(body["token"])
             print("pairing asked by %s at %s:%s; the screen shows %s" % (body["name"], body["host"], body["port"], code))
             return self.answer({"ok": True, "code": code})
+        if path == "/api/action":
+            if "sleep" in body:
+                watch.asleep = bool(body["sleep"])
+                print("asleep" if watch.asleep else "awake")
+            return self.answer({"ok": True})
         if not self.authorised():
             return
         name = str(body.get("name", ""))
@@ -360,6 +382,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer({"error": "busy"}, 409)
             watch.asked = {"text": text, "at": time.time()}
             watch.note("chat: asked from the Mac: " + text)
+        elif path == "/api/input" and not watch.old:
+            button, touch = body.get("button", ""), body.get("touch", [])
+            if button and button not in ("left", "right", "hold"):
+                return self.fail(400, "The button is left, right or hold")
+            if len(touch) > 64 or any(len(point) != 3 for point in touch):
+                return self.fail(400, "A touch is at most 64 points of x, y and milliseconds")
+            if watch.asleep:
+                # a press only wakes a sleeping watch, and its touch screen is off
+                if button:
+                    watch.asleep = False
+                    print("woken by the %s button" % button)
+            elif button:
+                watch.input = ({"left": (120, 255, 140), "right": (255, 170, 60), "hold": (120, 200, 255)}[button], time.time())
+                print("button: " + button)
+                if button == "left":
+                    watch.asleep = True
+            elif touch:
+                watch.input = ((255, 120, 200), time.time())
+                print("touch: %d points over %d ms, from %s to %s" % (len(touch), touch[-1][2], touch[0][:2], touch[-1][:2]))
         elif path == "/api/chat/remove":
             if watch.chats.pop(str(body.get("id", "")), None) is None:
                 return self.fail(404, "No such chat")
@@ -410,6 +451,90 @@ class Handler(BaseHTTPRequestHandler):
         self.answer({"ok": True})
 
 
+class PretendMac(BaseHTTPRequestHandler):
+    """LensFlash as an iPhone sees it: pairing, and the watch's pairing handed over. Nothing else."""
+    watch = None
+    watch_port = 8099
+    phones = {}     # token -> name
+    asking = None   # {"token", "name", "at"}
+    declined = None
+
+    def log_message(self, format, *args):
+        print("  mac: " + format % args)
+
+    def answer(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def token(self):
+        header = self.headers.get("Authorization", "")
+        return header[7:].strip() if header.lower().startswith("bearer ") else ""
+
+    def settle(self):
+        cls = PretendMac
+        if cls.asking and time.time() - cls.asking["at"] >= 2:
+            if "deny-me" in cls.asking["name"]:
+                cls.declined = cls.asking["token"]
+                print("mac: declined " + cls.asking["name"])
+            else:
+                cls.phones[cls.asking["token"]] = cls.asking["name"]
+                print("mac: paired with " + cls.asking["name"])
+            cls.asking = None
+
+    def do_GET(self):
+        cls = PretendMac
+        self.settle()
+        path, token = urllib.parse.urlsplit(self.path).path, self.token()
+        if path == "/v1/phone/pair":
+            if token in cls.phones:
+                state = "paired"
+            elif cls.asking and token == cls.asking["token"]:
+                state = "waiting"
+            else:
+                state = "declined" if token and token == cls.declined else "none"
+            return self.answer({"state": state})
+        if path != "/v1/phone/face":
+            return self.answer({"error": "No such address"}, 404)
+        if token not in cls.phones:
+            return self.answer({"error": "This iPhone is not paired with LensFlash"}, 401)
+        answer = {"mac": "Pretend Mac"}
+        if cls.watch.paired:
+            answer["face"] = {"id": WATCH_ID, "name": "LensFace (pretend)", "address": "127.0.0.1:%d" % cls.watch_port,
+                              "token": cls.watch.paired["token"], "mac": "Pretend Mac", "at": cls.watch.started}
+        self.answer(answer)
+
+    def do_POST(self):
+        cls = PretendMac
+        self.settle()
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        except ValueError:
+            body = {}
+        if path == "/v1/phone/pair":
+            token = str(body.get("token", ""))
+            if not (32 <= len(token) <= 128 and token.isalnum() and token.isascii() and body.get("id")):
+                return self.answer({"error": "The request needs an id and a token of 32 to 128 letters and digits"}, 400)
+            cls.asking = {"token": token, "name": str(body.get("name") or "An iPhone"), "at": time.time()}
+            code = pairing_code(token)
+            print("mac: %s asks to pair; LensFlash would show %s" % (cls.asking["name"], code))
+            return self.answer({"code": code, "mac": "Pretend Mac"})
+        if path == "/v1/phone/unpair" and self.token() in cls.phones:
+            print("mac: %s left" % cls.phones.pop(self.token()))
+            return self.answer({"ok": True})
+        self.answer({"error": "This iPhone is not paired with LensFlash"}, 401)
+
+
+def local_host():
+    """This computer's name on the local network, as LensFlash announces it: "Sammys-Mac.local"."""
+    name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True).stdout.strip()
+    return name + ".local" if name else "localhost"
+
+
 def ask_mac(state_file, command, write, reason, source):
     """What the watch's agent does: ask the Mac to run a command, then wait for the answer."""
     try:
@@ -454,6 +579,7 @@ def main():
     parser.add_argument("--asleep", action="store_true", help="the screen is off: /api/screen answers 409")
     parser.add_argument("--old", action="store_true", help="older firmware: no /api/screen, /api/ask, /api/log or /api/firmware")
     parser.add_argument("--pair", metavar="HOST:PORT:TOKEN", help="start already paired with a Mac at this address")
+    parser.add_argument("--mac", type=int, metavar="PORT", help="also stand in for LensFlash toward the iPhone app, on this port")
     parser.add_argument("--run", metavar="COMMAND", help="ask the paired Mac to run a command, then exit")
     parser.add_argument("--write", action="store_true", help="with --run: the command changes things, so it needs approval")
     parser.add_argument("--reason", default="Trying LensFlash")
@@ -474,6 +600,17 @@ def main():
         advert = subprocess.Popen(["dns-sd", "-R", "LensFace (pretend)", "_lensface._tcp", "local", str(options.port),
                                    "id=" + WATCH_ID, "v=" + VERSION, "paired=%d" % (watch.paired is not None),
                                    "ip=127.0.0.1", "port=%d" % options.port], stdout=subprocess.DEVNULL)
+    adverts = [advert] if advert else []
+    if options.mac:
+        import threading
+        PretendMac.watch, PretendMac.watch_port = watch, options.port
+        mac = HTTPServer(("0.0.0.0", options.mac), PretendMac)
+        threading.Thread(target=mac.serve_forever, daemon=True).start()
+        print("pretend Mac for the iPhone app on port %d" % options.mac)
+        if options.bonjour:
+            adverts.append(subprocess.Popen(["dns-sd", "-R", "Pretend Mac", "_lensflash._tcp", "local", str(options.mac),
+                                             "id=pretend-mac", "name=Pretend Mac", "host=" + local_host(), "port=%d" % options.mac],
+                                            stdout=subprocess.DEVNULL))
     # One request at a time, like the watch.
     server = HTTPServer(("0.0.0.0", options.port), Handler)
     print("pretend watch %s on port %d; pairing is kept in %s" % (WATCH_ID, options.port, options.state_file))
@@ -482,7 +619,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        if advert:
+        for advert in adverts:
             advert.terminate()
 
 

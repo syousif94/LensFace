@@ -62,20 +62,6 @@ struct ChatArchive {
     }
 }
 
-/// The log of commands, kept between launches.
-enum CommandLogFile {
-    static var url: URL { AppFiles.root.appendingPathComponent("commands.json") }
-
-    static func load(from url: URL = url) -> [CommandRecord] {
-        (try? JSONDecoder().decode([CommandRecord].self, from: Data(contentsOf: url))) ?? []
-    }
-
-    static func save(_ records: [CommandRecord], to url: URL = url) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Array(records.suffix(RunRequests.kept))).write(to: url, options: .atomic)
-    }
-}
-
 /// The paired watch's token, kept in the Keychain under the watch's id.
 enum TokenStore {
     private static func query(_ watchID: String) -> [String: Any] {

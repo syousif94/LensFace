@@ -26,8 +26,9 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_lensface._tcp</string>
+		<string>_lensflash._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>LensFlash finds your LensFace on this network, and lets it ask this Mac to run commands you allow.</string>
+	<string>LensFlash finds your LensFace on this network, lets it ask this Mac to run commands you allow, and lets your iPhone find this Mac.</string>
 </dict>
 </plist>

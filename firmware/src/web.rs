@@ -40,6 +40,7 @@
 //! | POST   | `/api/script/icon`          | `{name, text}`: draw a new icon, of `text` if it isn't empty; 400 when no image model is chosen |
 //! | GET    | `/api/screen`               | the screen now, packed (`Frame::packed`); 409 while asleep |
 //! | POST   | `/api/ask`                  | `{text}`: a typed question; 409 while busy |
+//! | POST   | `/api/input`                | `{button}`: `left`, `right` or `hold` (the left one held); or `{touch: [[x, y, ms], …]}`, one finger's way across the screen, played as it was made |
 //! | GET    | `/api/log`                  | the last log lines, as text           |
 //! | POST   | `/api/firmware`             | an app image: installed, then a restart |
 
@@ -185,6 +186,15 @@ struct Action {
     alert: Option<AlertBody>,
     loading: Option<String>,
     sleep: Option<bool>,
+}
+
+/// A button press or a touch sent to `/api/input`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Input {
+    button: String,
+    /// x, y and the milliseconds since the finger came down (not f32: see face_core::config::de_f32)
+    touch: Vec<(f64, f64, f64)>,
 }
 
 #[derive(Deserialize, Default)]
@@ -757,6 +767,37 @@ pub fn start(shared: Arc<Shared>, wifi: Arc<Mutex<net::Wifi>>) -> Result<EspHttp
             return fail(req, 409, "busy");
         }
         *s.ask.lock().unwrap() = Some(text.to_string());
+        ok(req)
+    });
+    // a button pressed or the screen touched from LensFlash or the iPhone app
+    for_mac!("/api/input", Method::Post, |s, req| {
+        let b: Input = match read_json(&mut req) {
+            Ok(b) => b,
+            Err(e) => return fail(req, 400, e),
+        };
+        let button = match b.button.as_str() {
+            "" => None,
+            "left" => Some(crate::input::BtnEv::ClickA),
+            "right" => Some(crate::input::BtnEv::ClickB),
+            "hold" => Some(crate::input::BtnEv::HoldA),
+            _ => return fail(req, 400, "The button is left, right or hold"),
+        };
+        if b.touch.len() > crate::state::Remote::MOST_POINTS {
+            return fail(req, 400, "A touch is at most 64 points");
+        }
+        if let Some(button) = button {
+            s.remote.press(button);
+        }
+        if !b.touch.is_empty() {
+            // on the screen, in order, and no longer than a touch may be
+            let side = (crate::display::W.min(crate::display::H) - 1) as f64;
+            let mut last = 0u32;
+            let path = b.touch.iter().map(|&(x, y, ms)| {
+                last = last.max(ms.clamp(0.0, crate::state::Remote::LONGEST_MS as f64) as u32);
+                (x.clamp(0.0, side) as u16, y.clamp(0.0, side) as u16, last)
+            });
+            s.remote.touch(path.collect());
+        }
         ok(req)
     });
     // firmware sent by the paired Mac: written to the other app slot, then a restart into it

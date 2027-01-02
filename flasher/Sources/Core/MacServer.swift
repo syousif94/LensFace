@@ -10,6 +10,9 @@ final class MacServer: @unchecked Sendable {
     private var listener: NWListener?
     /// Called with the port once it listens, or nil when it cannot.
     var onPort: (@Sendable (UInt16?) -> Void)?
+    /// When set before `start`, the server announces itself over Bonjour under this id and name
+    /// once it listens, so the iPhone app finds this Mac. `host` is the Mac's Bonjour host name.
+    var advertised: (id: String, name: String, host: String)?
 
     init(service: MacService) {
         self.service = service
@@ -43,7 +46,13 @@ final class MacServer: @unchecked Sendable {
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             guard let self, let listener, self.listener === listener else { return }
             switch state {
-            case .ready: self.onPort?(listener.port?.rawValue)
+            case .ready:
+                // Announced only now, because the port is part of what is said.
+                if let advertised = self.advertised, let port = listener.port?.rawValue {
+                    let txt = MacAdvertisement.txt(id: advertised.id, name: advertised.name, host: advertised.host, port: port)
+                    listener.service = NWListener.Service(name: advertised.name, type: MacAdvertisement.type, txtRecord: NWTXTRecord(txt))
+                }
+                self.onPort?(listener.port?.rawValue)
             case .failed, .waiting: fallBack()
             default: break
             }

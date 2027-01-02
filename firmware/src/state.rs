@@ -92,6 +92,74 @@ pub struct Shared {
     /// A question typed in LensFlash; the render loop starts a chat with it.
     pub ask: Mutex<Option<String>>,
     pub shot: Shot,
+    pub remote: Remote,
+}
+
+/// A touch or a button press sent by the paired Mac or its iPhone app: the web server leaves it
+/// here, and the render loop takes it as if it came from the screen and the buttons themselves.
+#[derive(Default)]
+pub struct Remote {
+    state: Mutex<RemoteState>,
+}
+
+#[derive(Default)]
+struct RemoteState {
+    button: Option<crate::input::BtnEv>,
+    /// One finger's way across the screen: x, y, and the milliseconds since it came down.
+    path: Vec<(u16, u16, u32)>,
+    /// When the render loop first saw the path, which is when the finger came down.
+    began: Option<std::time::Instant>,
+}
+
+impl Remote {
+    /// The longest touch that is played, in milliseconds.
+    pub const LONGEST_MS: u32 = 8000;
+    pub const MOST_POINTS: usize = 64;
+
+    pub fn press(&self, button: crate::input::BtnEv) {
+        self.state.lock().unwrap().button = Some(button);
+    }
+
+    pub fn take_button(&self) -> Option<crate::input::BtnEv> {
+        self.state.lock().unwrap().button.take()
+    }
+
+    /// A touch to play from its start; it replaces one still being played.
+    pub fn touch(&self, path: Vec<(u16, u16, u32)>) {
+        let mut s = self.state.lock().unwrap();
+        s.path = path;
+        s.began = None;
+    }
+
+    pub fn clear_touch(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.path.clear();
+        s.began = None;
+    }
+
+    /// Where the played finger is now: `(down, x, y)`, or `None` when no touch is being played.
+    /// The finger is down the first time this is asked, however late that is, and between two
+    /// points it is on the line from one to the other. The answer after the last point is the
+    /// finger lifting there, and ends the touch.
+    pub fn finger(&self) -> Option<(bool, u16, u16)> {
+        let mut s = self.state.lock().unwrap();
+        let (&(x0, y0, _), &(xn, yn, tn)) = (s.path.first()?, s.path.last()?);
+        let Some(began) = s.began else {
+            s.began = Some(std::time::Instant::now());
+            return Some((true, x0, y0));
+        };
+        let at = began.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        if at > tn {
+            s.path.clear();
+            s.began = None;
+            return Some((false, xn, yn));
+        }
+        let next = s.path.iter().position(|p| p.2 > at).unwrap_or(s.path.len() - 1);
+        let (a, b) = (s.path[next.saturating_sub(1)], s.path[next]);
+        let f = if b.2 > a.2 { (at.saturating_sub(a.2)) as f32 / (b.2 - a.2) as f32 } else { 1.0 };
+        let mix = |from: u16, to: u16| (from as f32 + (to as f32 - from as f32) * f.clamp(0.0, 1.0)) as u16;
+        Some((true, mix(a.0, b.0), mix(a.1, b.1)))
+    }
 }
 
 /// A picture of the screen for LensFlash: the web server asks, the render loop takes it.
@@ -156,6 +224,7 @@ impl Shared {
             script: Default::default(),
             ask: Mutex::new(None),
             shot: Shot::default(),
+            remote: Remote::default(),
         }
     }
 

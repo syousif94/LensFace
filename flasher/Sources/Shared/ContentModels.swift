@@ -1,7 +1,7 @@
-import AppKit
 import Foundation
+import SwiftUI
 
-/// The chats of one watch: the copy on this Mac, brought up to date whenever the watch answers.
+/// The chats of one watch: the copy on this device, brought up to date whenever the watch answers.
 @MainActor
 final class ChatsModel: ObservableObject {
     @Published private(set) var chats: [StoredChat] = []
@@ -14,9 +14,9 @@ final class ChatsModel: ObservableObject {
     /// Why the last typed question was not taken.
     @Published var askError: String?
 
-    private unowned let manager: ManagerModel
+    private unowned let manager: any WatchLink
 
-    init(manager: ManagerModel) {
+    init(manager: any WatchLink) {
         self.manager = manager
     }
 
@@ -74,12 +74,12 @@ final class ChatsModel: ObservableObject {
             status = nil
         } catch {
             onWatch = nil
-            status = "Showing the chats saved on this Mac. \(error.localizedDescription)"
+            status = "Showing the chats saved on \(Device.here). \(error.localizedDescription)"
         }
         chats = archive.all()
     }
 
-    /// Removes a chat from the watch and from this Mac. A chat the watch still holds is only
+    /// Removes a chat from the watch and from this device. A chat the watch still holds is only
     /// removed here once the watch has removed it, or it would come back with the next sync.
     func remove(_ id: String) async {
         if let connection = manager.connection, onWatch?.contains(id) != false {
@@ -111,9 +111,9 @@ final class SkillsModel: ObservableObject {
     @Published private(set) var status: String?
     @Published private(set) var busy = false
 
-    private unowned let manager: ManagerModel
+    private unowned let manager: any WatchLink
 
-    init(manager: ManagerModel) {
+    init(manager: any WatchLink) {
         self.manager = manager
     }
 
@@ -194,13 +194,13 @@ final class ScriptsModel: ObservableObject {
     @Published private(set) var compileError: String?
     @Published private(set) var busy = false
     /// The scripts' icons, by name.
-    @Published private(set) var icons: [String: NSImage] = [:]
+    @Published private(set) var icons: [String: PlatformImage] = [:]
     /// The size the watch gave for each icon held, to notice a new one.
     private var iconSizes: [String: Int] = [:]
 
-    private unowned let manager: ManagerModel
+    private unowned let manager: any WatchLink
 
-    init(manager: ManagerModel) {
+    init(manager: any WatchLink) {
         self.manager = manager
     }
 
@@ -217,7 +217,7 @@ final class ScriptsModel: ObservableObject {
     }
 
     /// Fetches the icons that are new or were drawn again, and drops those of scripts that are gone.
-    private func fetchIcons(_ connection: ManagerModel.Connection) async {
+    private func fetchIcons(_ connection: WatchConnection) async {
         let wanted = Dictionary(list.scripts.filter { $0.icon > 0 }.map { ($0.name, $0.icon) }, uniquingKeysWith: { first, _ in first })
         for name in iconSizes.keys where wanted[name] == nil {
             iconSizes[name] = nil
@@ -225,7 +225,7 @@ final class ScriptsModel: ObservableObject {
         }
         for (name, size) in wanted where iconSizes[name] != size {
             guard let data = try? await manager.client.scriptIcon(connection.address, token: connection.token, name: name),
-                  let image = NSImage(data: data) else { continue }
+                  let image = PlatformImage(data: data) else { continue }
             iconSizes[name] = size
             icons[name] = image
         }
@@ -297,6 +297,17 @@ final class ScriptsModel: ObservableObject {
     /// Saves the draft as it stands, then runs it.
     func run() async {
         guard await save(), let name = editing, let connection = manager.connection else { return }
+        do {
+            try await manager.client.runScript(connection.address, token: connection.token, name: name)
+            await refresh()
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    /// Runs a stored script as it is on the watch.
+    func run(named name: String) async {
+        guard let connection = manager.connection else { return }
         do {
             try await manager.client.runScript(connection.address, token: connection.token, name: name)
             await refresh()

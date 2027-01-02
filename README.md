@@ -19,6 +19,7 @@ AMOLED over QSPI, BMI270 IMU), with a phone-friendly setup page served by the de
 | `script/` | The engine for scripts the assistant writes (Rhai), with the board behind a trait so scripts run in tests and on a desktop too. |
 | `icon/` | Turns the picture an image model sends into a script's small icon, a row at a time so it fits the face's memory. |
 | `flasher/` | LensFlash, the Mac app for a face: pairs with it on the network, shows its chats, skills and scripts, approves what the assistant wants to do on the Mac, and writes released firmware over USB with nothing else installed. |
+| `flasher/iOS/` | LensFace, the iPhone and iPad app: takes the Mac's pairing with a face, then shows the face's screen and works it from afar. Built from the same project as LensFlash. |
 | `flasher-rs/` | The same flasher for Windows and Linux, in Rust with GPUI. See [`flasher-rs/README.md`](flasher-rs/README.md). |
 | `firmware/web/` | The setup page, embedded in the firmware: the live preview, background colour, Wi-Fi, OpenRouter and the wake word, with every other face setting under *More settings*. Also the wake word tuner and the data it trains against. |
 
@@ -71,6 +72,41 @@ ask the face what is in a folder, what is using the processor or where a file we
 What a read-only command prints goes to the chat model, like everything else in a chat. The face and the Mac
 talk over plain HTTP on your network, knowing each other by a token exchanged at pairing; pair on a network
 you trust.
+
+## LensFace, the iPhone app
+
+LensFace shows the face's screen on an iPhone or iPad, a few times a second, and works it from there:
+
+* **Face**: the screen, which can be touched. A tap, a swipe or a finger held down is sent when the finger
+  lifts, and the face plays it as it was made. Under it are the face's two buttons; holding *Left* is holding
+  the left button. A field at the bottom sends a typed question, which the face answers aloud. A sleeping
+  face has a *Wake* button.
+* **Chats**, **Scripts** and **Skills**: as in LensFlash. Chats are copied to the iPhone; scripts can be
+  started, stopped, changed and added; skills changed and added.
+
+A face knows one token, the one LensFlash made when the Mac paired with it. The iPhone doesn't pair with
+the face: it is handed the Mac's pairing, in one of two ways, and then finds the face on the network by the
+id in its Bonjour advertisement.
+
+* **From the Mac, over the network.** With LensFlash open on a Mac on the same Wi-Fi network, LensFace lists
+  the Mac (LensFlash announces itself as `_lensflash._tcp`). Press *Pair*: both show a four-digit code, and
+  *Pair* in LensFlash lets the iPhone in. From then on the iPhone asks that Mac which face it is paired with,
+  so pairing the Mac with another face, or again with the same one, reaches the iPhone too. The paired
+  iPhones are listed in LensFlash under *Watch ▸ iPhone*, where each can be removed. An iPhone can only ask
+  for the pairing; it can't run commands on the Mac or approve them.
+* **Through iCloud.** With *Share the pairing through iCloud* on in LensFlash, the pairing is kept in
+  iCloud's key-value store, and LensFace on an iPhone signed in to the same iCloud account picks it up by
+  itself. This needs a LensFlash signed with a provisioning profile, because the iCloud entitlement does:
+  a development-signed build has it, the notarized Developer ID build that `scripts/release-flasher.sh`
+  makes does not, and says so in place of the switch. LensFace has a switch to leave iCloud out.
+
+The token reaches the iPhone over plain HTTP on your network, or through your iCloud account. With it the
+iPhone can do to the face what LensFlash can, except tell it where the Mac is.
+
+Touching the screen and pressing the buttons from afar need firmware with `POST /api/input` (after 0.3.0);
+on older firmware LensFace still shows the screen, the chats, the scripts and the skills, and says that the
+firmware wants updating. Build the app from the `LensFace` scheme of `flasher/LensFlash.xcodeproj`.
+`flasher/Tests/fake-watch.py --mac 47900` stands in for a face and for LensFlash, to try it in the simulator.
 
 ## Flash from Windows or Linux
 
@@ -320,6 +356,7 @@ For LensFlash. `POST /api/pair` with `{name, host, port, token}` asks the face t
 | GET / POST | `/api/script/icon` | `?name=` → the icon, a 96×96 PNG (404 without one) / `{name, text}` draws a new one, of `text` if given |
 | GET | `/api/screen` | what is on the screen now: `LFS1`, width and height (16 bits, low byte first), then runs of a length (16 bits) and red, green, blue; 409 while asleep |
 | POST | `/api/ask` | `{text}`: a typed question, answered aloud and kept in the chat history; 409 while busy |
+| POST | `/api/input` | `{button}`: `left`, `right` or `hold` (the left one held), as if pressed on the face, so a sleeping face only wakes; or `{touch: [[x, y, ms], …]}`: one finger's way across the screen, at most 64 points with the milliseconds since it came down, played as it was made |
 | GET | `/api/log` | the face's last log lines, as text |
 | POST | `/api/firmware` | an app image as the body: written to the other slot, checked, then the face restarts into it |
 
@@ -372,6 +409,12 @@ microphone, as if someone had spoken) for measuring on the device; release build
   the file volume, the pairing prompt, the script screen and the new menu pages want a first look there.
   So do the scripts' icons: reading a model's reply down to an icon is tested (`cargo test -p lens-icon`),
   but no request has gone to an image model from a face yet.
+* **Tested here, not yet on a face or an iPhone**: LensFace. It ran in the simulator against the stand-in
+  face and a stand-in for LensFlash (`fake-watch.py --mac`): finding the Mac, pairing, the screen, touches,
+  buttons, sleep and wake, chats, scripts and skills. LensFlash's side of pairing an iPhone has checks in
+  `ManagerChecks.swift`, over a real socket; its window for it has not been seen running. The firmware's
+  `/api/input` compiles and has not run on a device. Sharing through iCloud has not been tried between two
+  devices.
 * **Check on the device**: panel offset (`X_OFF`) if
   there's a 1-px edge; drop `pclk_hz` to 40 MHz if you see noise. Serial log prints render ms/frame
   every 10 s.

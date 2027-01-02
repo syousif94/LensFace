@@ -143,6 +143,30 @@ actor WatchClient {
         _ = try await call(address, token: token, path: "/api/ask", post: ["text": text])
     }
 
+    // MARK: - Its buttons and its touch screen, worked from afar
+
+    enum Button: String {
+        /// A press of the left button, a press of the right one, and the left one held.
+        case left, right, hold
+    }
+
+    /// Presses one of the watch's buttons. A watch that sleeps only wakes. The failure's status
+    /// is 404 on firmware that cannot do this.
+    func press(_ address: String, token: String, button: Button) async throws {
+        _ = try await call(address, token: token, path: "/api/input", post: ["button": button.rawValue])
+    }
+
+    /// One finger's touch, played on the watch as it was made: points on its 466 by 466 screen,
+    /// each with the milliseconds since the finger came down. The watch takes 64 points at most.
+    func touch(_ address: String, token: String, path: [(x: Int, y: Int, ms: Int)]) async throws {
+        _ = try await call(address, token: token, path: "/api/input", post: ["touch": path.map { [$0.x, $0.y, $0.ms] }])
+    }
+
+    /// Puts the watch to sleep, or wakes it. Any device on the network may ask this.
+    func sleep(_ address: String, _ asleep: Bool) async throws {
+        _ = try await call(address, path: "/api/action", post: ["sleep": asleep])
+    }
+
     // MARK: - Firmware over Wi-Fi
 
     /// Sends an app image to the watch, which writes it to its spare partition, checks it, and

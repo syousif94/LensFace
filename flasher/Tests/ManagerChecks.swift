@@ -70,6 +70,7 @@ struct ManagerChecks {
         runner()
         await requests()
         await service()
+        phones()
         try await server()
         print("LensFlash manager checks passed")
     }
@@ -96,6 +97,11 @@ struct ManagerChecks {
         let found = DiscoveredWatch(name: "LensFace", txt: ["id": "a1b2c3d4e5f6", "v": "0.9.0", "paired": "1", "ip": "192.168.1.31"])
         check(found?.id == "a1b2c3d4e5f6" && found?.version == "0.9.0" && found?.paired == true && found?.address == "192.168.1.31", "a watch is read from its TXT record")
         check(DiscoveredWatch(name: "x", txt: ["id": "a", "ip": "10.0.0.9", "port": "8099"])?.address == "10.0.0.9:8099", "another port is honoured")
+        let mac = DiscoveredMac(name: "Study", txt: MacAdvertisement.txt(id: "m1", name: "Study Mac", host: "Study-Mac.local", port: 47821))
+        check(mac?.id == "m1" && mac?.name == "Study Mac" && mac?.address == "Study-Mac.local:47821", "a Mac is read from its TXT record")
+        check(DiscoveredMac(name: "x", txt: ["id": "m1", "host": "a.local"]) == nil && DiscoveredMac(name: "x", txt: ["host": "a.local", "port": "1"]) == nil, "a record without id, host or port is no Mac")
+        check(WatchClient.url(address: mac?.address ?? "", path: "/v1/phone/face")?.absoluteString == "http://Study-Mac.local:47821/v1/phone/face", "and is called by its name")
+        check(PairingFlow.bonjourHost.hasSuffix(".local") && !PairingFlow.bonjourHost.contains(" "), "this Mac has a name on the network: \(PairingFlow.bonjourHost)")
         check(DiscoveredWatch(name: "x", txt: ["id": "a"]) == nil && DiscoveredWatch(name: "x", txt: ["ip": "10.0.0.9"]) == nil, "a record without id or address is no watch")
     }
 
@@ -485,6 +491,69 @@ struct ManagerChecks {
         check(answer.json["status"] as? String == "done", "but an earlier result can still be read")
     }
 
+    // MARK: - iPhones
+
+    static func phones() {
+        let service = MacService()
+        service.settings.token = "secret"
+        let phones = service.phones
+        phones.macName = "Test Mac"
+        let changes = Counter()
+        phones.onChange = { changes.add() }
+        let token = Pairing.newToken()
+        func ask(_ method: String, _ path: String, token: String? = nil, body: [String: Any]? = nil) -> HTTPResponse {
+            phones.handle(request(method, path, token: token, body: body))
+        }
+
+        check(Pairing.isToken(token) && !Pairing.isToken("short") && !Pairing.isToken(String(repeating: "a", count: 31) + "-"), "a token is 32 to 128 letters and digits")
+        check(ask("GET", "/v1/phone/face", token: token).status == 401, "an iPhone nobody let in is refused")
+        check(ask("GET", "/v1/phone/face", token: "secret").status == 401, "the watch's token is not an iPhone's")
+        check(ask("POST", "/v1/phone/pair", body: ["id": "phone-1", "name": "Pocket", "token": "short"]).status == 400, "a short token is refused")
+        check(ask("GET", "/v1/phone/pair", token: token).json["state"] as? String == "none", "nothing was asked yet")
+
+        var answer = ask("POST", "/v1/phone/pair", body: ["id": "phone-1", "name": "Pocket\n iPhone", "token": token])
+        check(answer.status == 200 && answer.json["code"] as? String == Pairing.code(forToken: token) && answer.json["mac"] as? String == "Test Mac", "asking answers with the code and the Mac's name")
+        check(phones.waiting?.phone.name == "Pocket iPhone" && phones.waiting?.code == Pairing.code(forToken: token) && changes.value == 1, "the request waits for the user")
+        check(ask("GET", "/v1/phone/pair", token: token).json["state"] as? String == "waiting", "and says so")
+        check(ask("GET", "/v1/phone/face", token: token).status == 401, "asking is not being let in")
+
+        phones.answer(false)
+        check(ask("GET", "/v1/phone/pair", token: token).json["state"] as? String == "declined" && phones.waiting == nil && phones.all.isEmpty, "a no is a no")
+        phones.answer(true)
+        check(phones.all.isEmpty, "and cannot be turned into a yes")
+
+        _ = ask("POST", "/v1/phone/pair", body: ["id": "phone-1", "name": "Pocket", "token": token])
+        phones.answer(true)
+        check(ask("GET", "/v1/phone/pair", token: token).json["state"] as? String == "paired" && phones.all.map(\.name) == ["Pocket"] && phones.waiting == nil, "a yes pairs")
+        answer = ask("GET", "/v1/phone/face", token: token)
+        check(answer.status == 200 && answer.json["mac"] as? String == "Test Mac" && answer.json["face"] == nil, "a Mac without a watch hands none over")
+
+        let face = SharedFace(id: "a1b2c3d4e5f6", name: "LensFace", address: "10.0.0.7", token: Pairing.newToken(), mac: "Test Mac", at: 1_800_000_000)
+        phones.face = face
+        answer = ask("GET", "/v1/phone/face", token: token)
+        check((answer.json["face"] as? [String: Any]).flatMap(SharedFace.init) == face, "the watch's pairing is handed over whole")
+        check(SharedFace(["id": "a", "token": "short"]) == nil && SharedFace(["token": face.token]) == nil, "a pairing without an id or a real token is none")
+        check(service.settings.token == "secret", "an iPhone's pairing leaves the watch's alone")
+
+        // The same iPhone pairing again replaces its entry; another one is added.
+        let second = Pairing.newToken()
+        _ = ask("POST", "/v1/phone/pair", body: ["id": "phone-1", "name": "Pocket", "token": second])
+        phones.answer(true)
+        check(phones.all.count == 1 && ask("GET", "/v1/phone/face", token: token).status == 401 && ask("GET", "/v1/phone/face", token: second).status == 200, "pairing again replaces the old token")
+        _ = ask("POST", "/v1/phone/pair", body: ["id": "phone-2", "name": "", "token": token])
+        phones.answer(true)
+        check(phones.all.map(\.name) == ["Pocket", "An iPhone"], "a second iPhone is another entry, with a name of some kind")
+
+        check(ask("POST", "/v1/phone/unpair", token: second).status == 200 && phones.all.map(\.id) == ["phone-2"], "an iPhone can leave")
+        phones.remove("phone-2")
+        check(phones.all.isEmpty && ask("GET", "/v1/phone/face", token: token).status == 401, "and the Mac can remove one")
+        check(ask("GET", "/v1/phone/nothing", token: token).status == 404, "other addresses are not there")
+
+        let restored = PhoneAccess()
+        restored.restore([PhoneAccess.Phone(id: "kept", name: "Kept", token: token, since: Date())])
+        check(restored.handle(request("GET", "/v1/phone/face", token: token)).status == 200, "phones kept between launches are still let in")
+    }
+
     // MARK: - Over a socket
 
     static func server() async throws {
@@ -509,6 +578,31 @@ struct ManagerChecks {
         check(outside == .init(exit: 0, output: "401"), "curl reaches the server from outside the sandbox: \(outside)")
         let inside = CommandRunner.run(curl, profile: CommandRunner.readOnlyProfile(), timeLimit: 20)
         check(inside.exit != 0 && inside.output != "401", "and is stopped inside it: \(inside)")
+
+        // An iPhone's calls, as the app makes them, with the Mac's user saying yes after a moment.
+        let address = "127.0.0.1:\(other)"
+        let token = Pairing.newToken()
+        let face = SharedFace(id: "a1b2c3d4e5f6", name: "LensFace", address: "10.0.0.7", token: Pairing.newToken(), mac: "Test Mac", at: 5)
+        service.phones.face = face
+        service.phones.macName = "Test Mac"
+        do {
+            _ = try await MacClient.face(address, token: token)
+            check(false, "an unpaired iPhone must be refused")
+        } catch let failure as MacFailure {
+            check(failure.status == 401, "an unpaired iPhone is refused with 401 over the wire")
+        }
+        let asked = try await MacClient.askToPair(address, phoneID: "phone-1", name: "Pocket", token: token)
+        check(asked.code == Pairing.code(forToken: token) && asked.mac == "Test Mac", "the Mac answers with the code the iPhone works out")
+        let waiting = try await MacClient.pairingState(address, token: token)
+        check(waiting == "waiting", "the iPhone waits")
+        service.phones.answer(true)
+        let paired = try await MacClient.pairingState(address, token: token)
+        let handed = try await MacClient.face(address, token: token)
+        check(paired == "paired" && handed.mac == "Test Mac" && handed.face == face, "once let in, it is handed the watch")
+        try await MacClient.unpair(address, token: token)
+        check(service.phones.all.isEmpty, "and can leave again")
+        answer = try await fetch(port: other, "POST", "/v1/run", token: token, body: ["command": "echo hi", "write": false])
+        check(answer.status == 401, "an iPhone's token runs nothing on the Mac")
 
         answer = try await fetch(port: other, "POST", "/v1/run", token: "secret", body: ["command": "echo approved", "write": true, "reason": "check", "source": "chat"])
         guard answer.json["status"] as? String == "pending", let id = answer.json["id"] as? String else { return check(false, "a write waits: \(answer)") }
@@ -681,6 +775,22 @@ struct ManagerChecks {
                 check(false, "a file that is no image must not be sent")
             } catch let failure as WatchFailure {
                 check(failure.status == nil, "a file that is no image is refused before it is sent")
+            }
+            // A touch and a press from afar; a press of the left button puts the pretend watch to sleep.
+            try await client.touch(address, token: token, path: [(x: 100, y: 233, ms: 0), (x: 300, y: 233, ms: 180)])
+            try await client.press(address, token: token, button: .left)
+            let slept = try await client.state(address)
+            check(slept.asleep == true, "a press of the left button puts it to sleep")
+            try await client.press(address, token: token, button: .right)
+            let woken = try await client.state(address)
+            check(woken.asleep == false, "and a press of any button wakes it")
+            try await client.sleep(address, true)
+            try await client.sleep(address, false)
+            do {
+                try await client.press(address, token: "not-the-token", button: .right)
+                check(false, "a press needs the token")
+            } catch let failure as WatchFailure {
+                check(failure.status == 401, "a press is refused without the token")
             }
             do {
                 _ = try await client.screen(address, token: "not-the-token")

@@ -16,6 +16,8 @@ final class MacService: @unchecked Sendable {
     static let longestWait: TimeInterval = 25
 
     let requests = RunRequests()
+    /// The iPhones paired with this Mac, which have their own addresses and their own tokens.
+    let phones = PhoneAccess()
     var readOnlyTimeLimit = CommandRunner.readOnlyTimeLimit
     var approvedTimeLimit = CommandRunner.approvedTimeLimit
     /// Called with each request that now waits for the user, on a background thread.
@@ -30,6 +32,7 @@ final class MacService: @unchecked Sendable {
     }
 
     func handle(_ request: HTTPRequest) async -> HTTPResponse {
+        if request.path.hasPrefix("/v1/phone/") { return phones.handle(request) }
         let settings = settings
         guard let token = settings.token, let given = request.bearerToken, Pairing.sameToken(given, token) else {
             return .failure(401, "This watch is not paired with LensFlash")

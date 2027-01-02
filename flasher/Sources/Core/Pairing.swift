@@ -11,6 +11,11 @@ enum Pairing {
         return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
     }
 
+    /// Whether `text` could be a token: 32 to 128 letters and digits, which is the watch's rule too.
+    static func isToken(_ text: String) -> Bool {
+        (32...128).contains(text.utf8.count) && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) }
+    }
+
     /// The four digits shown on the watch and in the app, so the user can see both ends hold the
     /// same token: FNV-1a (32 bit) of the token's bytes, modulo 10000.
     static func code(forToken token: String) -> String {

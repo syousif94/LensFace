@@ -4,6 +4,7 @@ name: LensFlash
 options:
   deploymentTarget:
     macOS: "14.0"
+    iOS: "17.0"
   developmentLanguage: en
 
 settings:
@@ -28,11 +29,19 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSBonjourServices:
           - _lensface._tcp
-        NSLocalNetworkUsageDescription: LensFlash finds your LensFace on this network, and lets it ask this Mac to run commands you allow.
+          - _lensflash._tcp
+        NSLocalNetworkUsageDescription: LensFlash finds your LensFace on this network, lets it ask this Mac to run commands you allow, and lets your iPhone find this Mac.
         # The watch speaks plain HTTP on the local network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:
+      # iCloud's key-value store carries the pairing to the iPhone app, which names the same store.
+      # The entitlement needs a provisioning profile, so only Release builds ask for it: Debug
+      # builds still sign with no Apple account in Xcode. A Developer ID build made by SelfStore
+      # drops it (the app then says iCloud is not available); a development-signed one keeps it.
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: LensFlash.entitlements
       base:
         PRODUCT_NAME: LensFlash
         PRODUCT_BUNDLE_IDENTIFIER: com.syousif.LensFlash
@@ -45,3 +54,57 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: LensFlash
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
+
+  # LensFace for iPhone and iPad: takes the Mac's pairing with the watch, through iCloud or from
+  # LensFlash on the same network, then shows the watch's screen and works it from afar.
+  LensFace:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: iOS
+      - path: Sources/Shared
+      - path: Sources/Core
+        excludes:
+          - CommandRunner.swift
+          - HTTPMessage.swift
+          - MacServer.swift
+          - MacService.swift
+          - PairingFlow.swift
+          - PhoneAccess.swift
+          - RunRequests.swift
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: LensFace
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSBonjourServices:
+          - _lensface._tcp
+          - _lensflash._tcp
+        NSLocalNetworkUsageDescription: LensFace finds your watch and LensFlash on your Mac on this network.
+        # The watch and the Mac speak plain HTTP on the local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: iOS/LensFace.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.syousif.LensFlash
+    settings:
+      base:
+        PRODUCT_NAME: LensFace
+        PRODUCT_BUNDLE_IDENTIFIER: com.syousif.LensFace
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: 1
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

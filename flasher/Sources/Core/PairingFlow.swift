@@ -1,4 +1,5 @@
 import Foundation
+import SystemConfiguration
 
 /// The steps of pairing, from asking the watch to the press of its button.
 enum PairingFlow {
@@ -27,4 +28,11 @@ enum PairingFlow {
     }
 
     static var macName: String { Host.current().localizedName ?? "Mac" }
+
+    /// This Mac's name on the local network, such as "Sammys-Mac.local", which other devices
+    /// can call it by wherever its address moves.
+    static var bonjourHost: String {
+        if let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty { return name + ".local" }
+        return ProcessInfo.processInfo.hostName
+    }
 }

@@ -6,11 +6,16 @@ import SwiftUI
 //
 //   xcrun swift Tests/make-icon.swift Assets.xcassets/AppIcon.appiconset
 //
+// With `--ios` and the iPhone app's folder it writes that app's one picture instead: the same
+// plate and eyes filling the whole square, which iOS rounds itself.
+//
+//   xcrun swift Tests/make-icon.swift --ios iOS/Assets.xcassets/AppIcon.appiconset
+//
 // Each size is drawn for itself rather than scaled down from the largest, so the small ones
 // get larger eyes and stay sharp.
 
 /// One rendition, `pixels` on a side.
-func icon(pixels: Int) -> Data {
+func icon(pixels: Int, fullBleed: Bool = false) -> Data {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32)!
     bitmap.size = NSSize(width: pixels, height: pixels)
@@ -20,10 +25,18 @@ func icon(pixels: Int) -> Data {
     // Everything below is laid out on the 1024 canvas of Apple's template.
     let scale = CGFloat(pixels) / 1024
     context.scaleBy(x: scale, y: scale)
+    if fullBleed {
+        // The plate alone, grown to fill the square, with no corners, shadow or edge of its own.
+        context.setFillColor(CGColor(gray: 0.035, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        context.translateBy(x: 512, y: 512)
+        context.scaleBy(x: 1024 / 824, y: 1024 / 824)
+        context.translateBy(x: -512, y: -512)
+    }
 
     // The plate: 824 on a side, 100 in from each edge, corners of 185.4 drawn as a continuous curve.
     let plate = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let squircle = RoundedRectangle(cornerRadius: 185.4, style: .continuous).path(in: plate).cgPath
+    let squircle = fullBleed ? CGPath(rect: plate, transform: nil) : RoundedRectangle(cornerRadius: 185.4, style: .continuous).path(in: plate).cgPath
 
     // The soft shadow under the plate, as the template has it.
     context.saveGState()
@@ -43,7 +56,7 @@ func icon(pixels: Int) -> Data {
     context.restoreGState()
 
     // A hairline of light along the edge; too fine to matter on the small sizes.
-    if pixels >= 128 {
+    if pixels >= 128, !fullBleed {
         context.addPath(squircle)
         context.setStrokeColor(CGColor(gray: 1, alpha: 0.10))
         context.setLineWidth(3)
@@ -78,6 +91,13 @@ func icon(pixels: Int) -> Data {
 
     NSGraphicsContext.restoreGraphicsState()
     return bitmap.representation(using: .png, properties: [:])!
+}
+
+if let flag = CommandLine.arguments.firstIndex(of: "--ios") {
+    let folder = URL(fileURLWithPath: CommandLine.arguments.count > flag + 1 ? CommandLine.arguments[flag + 1] : "iOS/Assets.xcassets/AppIcon.appiconset")
+    try icon(pixels: 1024, fullBleed: true).write(to: folder.appendingPathComponent("icon_1024.png"))
+    print("icon_1024.png: 1024 px")
+    exit(0)
 }
 
 let folder = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Assets.xcassets/AppIcon.appiconset")

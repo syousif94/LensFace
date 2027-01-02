@@ -14,7 +14,7 @@ struct PairedWatch: Equatable {
 /// What the manager knows and does apart from flashing: which watches are in sight, the
 /// pairing, the settings, and the commands the watch asks this Mac to run.
 @MainActor
-final class ManagerModel: ObservableObject {
+final class ManagerModel: ObservableObject, WatchLink {
     enum Section: String, CaseIterable, Identifiable {
         case watch, chats, macAccess, skills, scripts, firmware
         var id: Self { self }
@@ -49,12 +49,7 @@ final class ManagerModel: ObservableObject {
         case confirming(code: String)
     }
 
-    /// What a call to the paired watch needs.
-    struct Connection {
-        var id: String
-        var address: String
-        var token: String
-    }
+    typealias Connection = WatchConnection
 
     static let shared = ManagerModel()
 
@@ -63,6 +58,12 @@ final class ManagerModel: ObservableObject {
     @Published var askBeforeReads: Bool { didSet { defaults.set(askBeforeReads, forKey: AppSettings.askBeforeReadsKey); pushSettings() } }
     @Published var unreadableFolders: [String] { didSet { defaults.set(unreadableFolders, forKey: AppSettings.unreadableFoldersKey); pushSettings() } }
     @Published private(set) var openAtLogin = false
+    /// Whether the pairing is put in the user's iCloud, where the iPhone app finds it.
+    @Published var shareOverICloud: Bool { didSet { defaults.set(shareOverICloud, forKey: AppSettings.shareOverICloudKey); shareFace() } }
+    /// The iPhones paired with this Mac.
+    @Published private(set) var phones: [PhoneAccess.Phone] = []
+    /// An iPhone that asks to pair and waits for the answer.
+    @Published private(set) var phoneRequest: PhoneAccess.Request?
 
     @Published private(set) var discovered: [DiscoveredWatch] = []
     @Published private(set) var paired: PairedWatch?
@@ -103,6 +104,13 @@ final class ManagerModel: ObservableObject {
         macAccessEnabled = defaults.bool(forKey: AppSettings.macAccessEnabledKey)
         askBeforeReads = defaults.bool(forKey: AppSettings.askBeforeReadsKey)
         unreadableFolders = defaults.stringArray(forKey: AppSettings.unreadableFoldersKey) ?? []
+        shareOverICloud = defaults.bool(forKey: AppSettings.shareOverICloudKey)
+    }
+
+    var hasWatch: Bool { paired != nil }
+
+    func refused() {
+        notice = "The watch no longer knows this Mac. Unpair, then pair again."
     }
 
     var pending: [CommandRecord] { records.filter { $0.state == .pending } }
@@ -162,6 +170,12 @@ final class ManagerModel: ObservableObject {
             paired = PairedWatch(id: id, name: defaults.string(forKey: AppSettings.pairedWatchNameKey) ?? "LensFace", address: addresses[id] ?? "")
         }
 
+        service.phones.restore(PhoneStore.load())
+        service.phones.macName = PairingFlow.macName
+        service.phones.onChange = { [weak self] in Task { @MainActor in self?.phonesChanged() } }
+        phones = service.phones.all
+        shareFace()
+
         service.requests.restore(CommandLogFile.load())
         records = service.requests.all().reversed()
         service.requests.onChange = { [weak self] in Task { @MainActor in self?.recordsChanged() } }
@@ -185,6 +199,7 @@ final class ManagerModel: ObservableObject {
                 }
             }
         }
+        server.advertised = (id: macID, name: PairingFlow.macName, host: PairingFlow.bonjourHost)
         server.start()
 
         browser.onChange = { [weak self] watches in Task { @MainActor in self?.found(watches) } }
@@ -196,12 +211,57 @@ final class ManagerModel: ObservableObject {
 
         timers = [
             Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in await self?.hello() } },
-            Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [service] _ in service.requests.expire() },
+            Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [service] _ in
+                service.requests.expire()
+                service.phones.expire()
+            },
         ]
     }
 
     private func pushSettings() {
         service.settings = MacService.Settings(token: token, enabled: macAccessEnabled, askBeforeReads: askBeforeReads, unreadable: unreadableFolders)
+    }
+
+    // MARK: - iPhones
+
+    /// What this Mac is known by to the iPhone app, whatever it is renamed to.
+    private var macID: String {
+        if let id = defaults.string(forKey: AppSettings.macIDKey) { return id }
+        let id = UUID().uuidString
+        defaults.set(id, forKey: AppSettings.macIDKey)
+        return id
+    }
+
+    /// Hands the pairing as it stands to the iPhones: those paired with this Mac ask for it,
+    /// and iCloud carries it to the others when that is switched on.
+    private func shareFace() {
+        var face: SharedFace?
+        if let paired, let token {
+            face = SharedFace(id: paired.id, name: paired.name, address: paired.address, token: token, mac: PairingFlow.macName,
+                              at: defaults.double(forKey: AppSettings.pairedAtKey))
+        }
+        service.phones.face = face
+        if CloudPairing.available { CloudPairing.publish(shareOverICloud ? face : nil) }
+    }
+
+    private func phonesChanged() {
+        let before = phones
+        phones = service.phones.all
+        if phones != before { PhoneStore.save(phones) }
+        let asked = service.phones.waiting
+        if asked != phoneRequest {
+            phoneRequest = asked
+            // The question is asked in the window, so the window comes up.
+            if asked != nil { showMainWindow(.watch) }
+        }
+    }
+
+    func answerPhone(_ yes: Bool) {
+        service.phones.answer(yes)
+    }
+
+    func removePhone(_ id: String) {
+        service.phones.remove(id)
     }
 
     // MARK: - The window and the login item
@@ -242,6 +302,7 @@ final class ManagerModel: ObservableObject {
         defaults.set(paired.id, forKey: AppSettings.pairedWatchIDKey)
         defaults.set(paired.id, forKey: AppSettings.lastWatchIDKey)
         defaults.set(paired.name, forKey: AppSettings.pairedWatchNameKey)
+        shareFace()
     }
 
     /// Tells the paired watch where this Mac listens, and reads how the watch is.
@@ -296,6 +357,7 @@ final class ManagerModel: ObservableObject {
                 self.token = token
                 paired = PairedWatch(id: id, name: state.name ?? "LensFace", address: address)
                 watchState = state
+                defaults.set(Date().timeIntervalSince1970, forKey: AppSettings.pairedAtKey)
                 savePairing()
                 pushSettings()
                 notifications.askPermission()
@@ -323,6 +385,7 @@ final class ManagerModel: ObservableObject {
         defaults.removeObject(forKey: AppSettings.pairedWatchIDKey)
         defaults.removeObject(forKey: AppSettings.pairedWatchNameKey)
         pushSettings()
+        shareFace()
         if let oldToken, !old.address.isEmpty {
             Task { try? await client.unpair(old.address, token: oldToken) }
         }

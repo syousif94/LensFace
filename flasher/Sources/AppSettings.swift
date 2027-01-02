@@ -13,9 +13,16 @@ enum AppSettings {
     /// The last address each watch was seen at, by watch id.
     static let watchAddressesKey = "watchAddresses"
 
+    /// Whether the pairing is put in iCloud for the iPhone app.
+    static let shareOverICloudKey = "shareOverICloud"
+    /// When the Mac paired with its watch, in seconds since 1970.
+    static let pairedAtKey = "pairedAt"
+    /// The name this Mac announces itself under to the iPhone app; made up once.
+    static let macIDKey = "macID"
+
     static let defaults: UserDefaults = {
         let defaults = UserDefaults.standard
-        defaults.register(defaults: [keepInMenuBarKey: true, macAccessEnabledKey: true, askBeforeReadsKey: false])
+        defaults.register(defaults: [keepInMenuBarKey: true, macAccessEnabledKey: true, askBeforeReadsKey: false, shareOverICloudKey: true])
         return defaults
     }()
 

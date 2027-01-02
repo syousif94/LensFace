@@ -183,3 +183,32 @@ final class RunRequests: @unchecked Sendable {
         woken.values.forEach { $0.wake.resume() }
     }
 }
+
+/// The log of commands, kept between launches.
+enum CommandLogFile {
+    static var url: URL { AppFiles.root.appendingPathComponent("commands.json") }
+
+    static func load(from url: URL = url) -> [CommandRecord] {
+        (try? JSONDecoder().decode([CommandRecord].self, from: Data(contentsOf: url))) ?? []
+    }
+
+    static func save(_ records: [CommandRecord], to url: URL = url) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(Array(records.suffix(RunRequests.kept))).write(to: url, options: .atomic)
+    }
+}
+
+/// The iPhones paired with this Mac, kept in the Keychain with their tokens.
+enum PhoneStore {
+    private static let account = "phones"
+
+    static func load() -> [PhoneAccess.Phone] {
+        guard let text = TokenStore.token(for: account), let phones = try? JSONDecoder().decode([PhoneAccess.Phone].self, from: Data(text.utf8)) else { return [] }
+        return phones
+    }
+
+    static func save(_ phones: [PhoneAccess.Phone]) {
+        guard !phones.isEmpty, let data = try? JSONEncoder().encode(phones) else { return TokenStore.remove(for: account) }
+        TokenStore.save(String(decoding: data, as: UTF8.self), for: account)
+    }
+}

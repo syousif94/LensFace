@@ -30,6 +30,7 @@ struct WatchView: View {
                 }
             }
             foundSection
+            phonesSection
             Section("LensFlash") {
                 Toggle("Keep running in the menu bar", isOn: $keepInMenuBar)
                 Toggle("Open at login", isOn: Binding(get: { manager.openAtLogin }, set: { manager.setOpenAtLogin($0) }))
@@ -38,6 +39,12 @@ struct WatchView: View {
         .formStyle(.grouped)
         .task { await manager.hello() }
         .sheet(isPresented: $showingLog) { WatchLog(manager: manager) }
+        .alert("Pair with “\(manager.phoneRequest?.phone.name ?? "iPhone")”?", isPresented: Binding(get: { manager.phoneRequest != nil }, set: { _ in }), presenting: manager.phoneRequest) { _ in
+            Button("Pair") { manager.answerPhone(true) }
+            Button("Don't Pair", role: .cancel) { manager.answerPhone(false) }
+        } message: { request in
+            Text("It shows the code \(request.code). Once paired it can see and control the watch this Mac is paired with. It cannot run commands on this Mac.")
+        }
         .confirmationDialog("Unpair \(manager.paired?.name ?? "the watch")?", isPresented: $confirmingUnpair) {
             Button("Unpair", role: .destructive) { manager.unpair() }
             Button("Cancel", role: .cancel) {}
@@ -129,6 +136,41 @@ struct WatchView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
+    }
+
+    // MARK: - iPhones
+
+    private var phonesSection: some View {
+        Section {
+            if CloudPairing.available {
+                Toggle("Share the pairing through iCloud", isOn: $manager.shareOverICloud)
+            }
+            if manager.phones.isEmpty {
+                Text("No iPhone is paired with this Mac.").foregroundStyle(.secondary)
+            }
+            ForEach(manager.phones) { phone in
+                HStack(spacing: 12) {
+                    Image(systemName: "iphone")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(phone.name)
+                        Text("Paired \(phone.since.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remove") { manager.removePhone(phone.id) }
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            Text("iPhone")
+        } footer: {
+            Text("LensFace on an iPhone shows the watch's screen and works it from afar, with this Mac's pairing with the watch. To pair, open LensFace on the iPhone while it is on the same network as this Mac, and choose this Mac there."
+                + (CloudPairing.available ? " With sharing through iCloud on, an iPhone signed in to the same iCloud account finds the watch by itself." : " This copy of LensFlash is not signed for iCloud, so the pairing is not shared that way."))
+        }
     }
 
     private var foundSection: some View {
